@@ -45,7 +45,7 @@ Cursor (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in one project) or Windsurf:
   "mcpServers": {
     "hyperodds": {
       "command": "npx",
-      "args": ["-y", "@hyperodds/mcp@0.2.8"]
+      "args": ["-y", "@hyperodds/mcp@0.2.9"]
     }
   }
 }
@@ -54,7 +54,7 @@ Cursor (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in one project) or Windsurf:
 Claude Code:
 
 ```sh
-claude mcp add hyperodds -- npx -y @hyperodds/mcp@0.2.8
+claude mcp add hyperodds -- npx -y @hyperodds/mcp@0.2.9
 ```
 
 VS Code (`.vscode/mcp.json`):
@@ -62,7 +62,7 @@ VS Code (`.vscode/mcp.json`):
 ```json
 {
   "servers": {
-    "hyperodds": { "type": "stdio", "command": "npx", "args": ["-y", "@hyperodds/mcp@0.2.8"] }
+    "hyperodds": { "type": "stdio", "command": "npx", "args": ["-y", "@hyperodds/mcp@0.2.9"] }
   }
 }
 ```
@@ -103,6 +103,10 @@ use `https://api.usehyperodds.com/mcp` directly over Streamable HTTP.
 | `odds_results`              | `category`, `deployer`, `day`, `limit`                                                                                                                           | Markets settled in the last seven days with the side that won, its last price before the cutoff and the settle time, plus how often the favourite won                                                                |
 | `odds_movers`               | `window` (`1h`, `24h`, `7d`), `category`, `limit`                                                                                                                | The biggest rises and falls in the first side's price, with the price then and now, the change and the trades behind it                                                                                              |
 | `odds_flow`                 | `min` (500, 1,000, 5,000 or 10,000 dollars), `category`, `limit`                                                                                                 | The largest trades of the last 24 hours: market, side bought, price, contracts and dollars, with the day's count and total; never a wallet address                                                                   |
+| `odds_scores`               | `league` (a key such as `nba`, or a name such as Premier League), `limit`                                                                                        | The games HIP-4 markets are about, live ones first: state, score, period and clock from the NHL's, MLB's and ESPN's scoreboards, with each game's markets and their pages                                            |
+| `odds_report`               | `week` (an ISO week such as `2026-w48`; the latest by default)                                                                                                   | One finished week's HIP-4 report: trades and contracts, markets listed and settled, how often the favourite won, the most traded markets and the biggest moves                                                       |
+| `odds_activity`             | `window` (`24h`, `7d`)                                                                                                                                           | How many wallets trade HIP-4 over a day, a week and each of the last 30 days, and the markets the most wallets traded; counts only, never an address                                                                 |
+| `odds_position`             | `address`, `outcome`, `side` (0 or 1, optional)                                                                                                                  | One wallet's position on one market as its share page shows it: side, shares, average entry, the price now or at exit and the change, with links to the page and its card                                            |
 
 Your client receives each tool's input and output schema when it connects. The
 [MCP guide](https://usehyperodds.com/docs/mcp) explains the numbers.
@@ -245,7 +249,7 @@ error that names it.
 The bridge forwards each message from your client to `api.usehyperodds.com`. That includes the
 arguments of every tool call, such as the text of a search, and the name and version your client
 reports when it connects. Each request also carries a user agent with the bridge and Node.js
-versions, such as `hyperodds-mcp/0.2.8 node/24.22.0`. Requests pass through Cloudflare on their way
+versions, such as `hyperodds-mcp/0.2.9 node/24.22.0`. Requests pass through Cloudflare on their way
 to our hosting provider.
 
 The bridge passes your client no requests from the server, so a server can't ask your client's
@@ -288,7 +292,7 @@ it until you fix the setting and restart the bridge; the market tools work meanw
 ```json
 {
   "command": "npx",
-  "args": ["-y", "@hyperodds/mcp@0.2.8"],
+  "args": ["-y", "@hyperodds/mcp@0.2.9"],
   "env": { "HYPERODDS_FORECAST_SIGNING": "off" }
 }
 ```
@@ -310,7 +314,7 @@ proxy you trust, or remove the token from your npm config.
 The extension turns on Node.js proxy support itself, so it uses a proxy its host passes in
 `HTTPS_PROXY`. It has no proxy setting of its own; for any other proxy, add the bridge by hand.
 
-`npx -y @hyperodds/mcp@0.2.8 --help` and `--version` print the usage and the version.
+`npx -y @hyperodds/mcp@0.2.9 --help` and `--version` print the usage and the version.
 
 ## Development
 
