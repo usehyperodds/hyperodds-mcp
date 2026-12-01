@@ -45,7 +45,7 @@ Cursor (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in one project) or Windsurf:
   "mcpServers": {
     "hyperodds": {
       "command": "npx",
-      "args": ["-y", "@hyperodds/mcp@0.2.7"]
+      "args": ["-y", "@hyperodds/mcp@0.2.8"]
     }
   }
 }
@@ -54,7 +54,7 @@ Cursor (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in one project) or Windsurf:
 Claude Code:
 
 ```sh
-claude mcp add hyperodds -- npx -y @hyperodds/mcp@0.2.7
+claude mcp add hyperodds -- npx -y @hyperodds/mcp@0.2.8
 ```
 
 VS Code (`.vscode/mcp.json`):
@@ -62,7 +62,7 @@ VS Code (`.vscode/mcp.json`):
 ```json
 {
   "servers": {
-    "hyperodds": { "type": "stdio", "command": "npx", "args": ["-y", "@hyperodds/mcp@0.2.7"] }
+    "hyperodds": { "type": "stdio", "command": "npx", "args": ["-y", "@hyperodds/mcp@0.2.8"] }
   }
 }
 ```
@@ -85,17 +85,24 @@ use `https://api.usehyperodds.com/mcp` directly over Streamable HTTP.
 
 ## Tools
 
-| Tool                   | Input                                                                                                                                                            | Output                                                                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `odds_markets`         | `category`, `deployer`, `sort` (`volume`, `edge`, `new`, `settling`), `q`, `minEdgePts` (0.5 or more), `limit` (up to 100), `offset`                             | Markets with bid, ask, fair line, best buy edge after fees, 24h volume, event time and status, plus how many match in total                                                   |
-| `odds_cluster`         | `id`, or the `outcome` of any member                                                                                                                             | For a question more than one deployer lists: each listing's rule grade (`SAME`, `CLOSE` or `DIFFERENT`), the differences found and the merged book                            |
-| `odds_fair`            | `outcome`                                                                                                                                                        | One market's fair line: probability and band, method, confidence and flags, each source with its weight and age, plus the book and the edge for buying or selling either side |
-| `odds_new`             | `category`, `limit` (up to 100), `offset`                                                                                                                        | Markets in listing order, newest first, with the same fields as `odds_markets`                                                                                                |
-| `search`               | `query`                                                                                                                                                          | Up to 20 live markets that match the words of a question, each with an id, a title and its page                                                                               |
-| `fetch`                | `id` (from `search`)                                                                                                                                             | One market as text to quote: the book, volume, fair line and sources, edges, rules and other venues                                                                           |
-| `odds_forecast`        | `forecasts`: up to 50 of an `outcome` and a `probabilityBps` from 1 to 9999, and optionally the `forecaster` to sign them; or `signed`, forecasts already signed | With signing on, the forecasts as recorded, signed on your machine; with it off, a sign link                                                                                  |
-| `odds_forecast_record` | `address` (with signing on, your forecaster if left out), `limit` (up to 100), `offset`, `draft` and `claim` (a sign link's status)                              | One forecaster's board row, their forecasts past the cutoff with results and scores, and how many are still private                                                           |
-| `odds_leaderboard`     | `limit` (up to 100), `offset`                                                                                                                                    | Forecasters ranked by skill over Hyperodds' fair line, with the fair line and the market price scored as baselines                                                            |
+| Tool                        | Input                                                                                                                                                            | Output                                                                                                                                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `odds_markets`              | `category`, `deployer`, `sort` (`volume`, `edge`, `new`, `settling`), `q`, `minEdgePts` (0.5 or more), `limit` (up to 100), `offset`                             | Markets with bid, ask, fair line, best buy edge after fees, 24h volume, event time and status, plus how many match in total                                                                                          |
+| `odds_cluster`              | `id`, or the `outcome` of any member                                                                                                                             | For a question more than one deployer lists: each listing's rule grade (`SAME`, `CLOSE` or `DIFFERENT`), the differences found and the merged book                                                                   |
+| `odds_fair`                 | `outcome`                                                                                                                                                        | One market's fair line: probability and band, method, confidence and flags, each source with its weight and age, plus the book and the edge for buying or selling either side                                        |
+| `odds_new`                  | `category`, `limit` (up to 100), `offset`                                                                                                                        | Markets in listing order, newest first, with the same fields as `odds_markets`                                                                                                                                       |
+| `search`                    | `query`                                                                                                                                                          | Up to 20 live markets that match the words of a question, each with an id, a title and its page                                                                                                                      |
+| `fetch`                     | `id` (from `search`)                                                                                                                                             | One market as text to quote: the book, volume, fair line and sources, edges, rules and other venues                                                                                                                  |
+| `odds_forecast`             | `forecasts`: up to 50 of an `outcome` and a `probabilityBps` from 1 to 9999, and optionally the `forecaster` to sign them; or `signed`, forecasts already signed | With signing on, the forecasts as recorded, signed on your machine; with it off, a sign link                                                                                                                         |
+| `odds_forecast_record`      | `address` (with signing on, your forecaster if left out), `limit` (up to 100), `offset`, `draft` and `claim` (a sign link's status)                              | One forecaster's board row, their forecasts past the cutoff with results and scores, and how many are still private                                                                                                  |
+| `odds_leaderboard`          | `limit` (up to 100), `offset`                                                                                                                                    | Forecasters ranked by skill over Hyperodds' fair line, with the fair line and the market price scored as baselines                                                                                                   |
+| `odds_polymarket_positions` | `address` (a Polymarket wallet), `limit`, `offset`                                                                                                               | The wallet's open positions that also trade as HIP-4 markets: Polymarket's price, the same shares of the matching HIP-4 side after fees, the difference, the match grade and both links; unmatched positions counted |
+| `odds_outcome_rewards`      | `address`, `limit`                                                                                                                                               | What Outcome's liquidity rewards programme has paid the wallet and what is pending, with its newest reward periods and a link to each transfer                                                                       |
+| `odds_compare`              | `category`, `deployer`, `shares` (100, 1,000 or 10,000), `includeClose`, `limit`                                                                                 | HIP-4 markets beside the Polymarket market graded SAME: both lowest offers, the cost of the same shares on each after every fee, the difference, Kalshi where it matches, and links                                  |
+| `odds_deployers`            | `code` (optional), `limit`                                                                                                                                       | Every deployer's live markets, volume, categories, HYPE stake, who settles and recent settle times; with a code, that deployer's markets and latest settlements                                                      |
+| `odds_results`              | `category`, `deployer`, `day`, `limit`                                                                                                                           | Markets settled in the last seven days with the side that won, its last price before the cutoff and the settle time, plus how often the favourite won                                                                |
+| `odds_movers`               | `window` (`1h`, `24h`, `7d`), `category`, `limit`                                                                                                                | The biggest rises and falls in the first side's price, with the price then and now, the change and the trades behind it                                                                                              |
+| `odds_flow`                 | `min` (500, 1,000, 5,000 or 10,000 dollars), `category`, `limit`                                                                                                 | The largest trades of the last 24 hours: market, side bought, price, contracts and dollars, with the day's count and total; never a wallet address                                                                   |
 
 Your client receives each tool's input and output schema when it connects. The
 [MCP guide](https://usehyperodds.com/docs/mcp) explains the numbers.
@@ -238,7 +245,7 @@ error that names it.
 The bridge forwards each message from your client to `api.usehyperodds.com`. That includes the
 arguments of every tool call, such as the text of a search, and the name and version your client
 reports when it connects. Each request also carries a user agent with the bridge and Node.js
-versions, such as `hyperodds-mcp/0.2.7 node/24.22.0`. Requests pass through Cloudflare on their way
+versions, such as `hyperodds-mcp/0.2.8 node/24.22.0`. Requests pass through Cloudflare on their way
 to our hosting provider.
 
 The bridge passes your client no requests from the server, so a server can't ask your client's
@@ -281,7 +288,7 @@ it until you fix the setting and restart the bridge; the market tools work meanw
 ```json
 {
   "command": "npx",
-  "args": ["-y", "@hyperodds/mcp@0.2.7"],
+  "args": ["-y", "@hyperodds/mcp@0.2.8"],
   "env": { "HYPERODDS_FORECAST_SIGNING": "off" }
 }
 ```
@@ -303,7 +310,7 @@ proxy you trust, or remove the token from your npm config.
 The extension turns on Node.js proxy support itself, so it uses a proxy its host passes in
 `HTTPS_PROXY`. It has no proxy setting of its own; for any other proxy, add the bridge by hand.
 
-`npx -y @hyperodds/mcp@0.2.7 --help` and `--version` print the usage and the version.
+`npx -y @hyperodds/mcp@0.2.8 --help` and `--version` print the usage and the version.
 
 ## Development
 

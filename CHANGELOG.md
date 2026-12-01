@@ -5,6 +5,15 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-01
+
+### Changed
+
+- The manifest and the README list all sixteen tools the hosted server offers. Seven arrived on the
+  server since 0.2.7 and already pass through the bridge unchanged: `odds_polymarket_positions`,
+  `odds_outcome_rewards`, `odds_compare`, `odds_deployers`, `odds_results`, `odds_movers` and
+  `odds_flow`. Clients that read the manifest's tool list, such as the `.mcpb` install, now show them.
+
 ## [0.2.7] - 2026-11-27
 
 ### Changed
@@ -184,7 +193,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - When `HYPERODDS_MCP_URL` points elsewhere, errors name that URL.
 - Closing stdin, the protocol's way to stop a server, drops what is in flight and exits.
 
-[Unreleased]: https://github.com/usehyperodds/hyperodds-mcp/compare/v0.2.7...HEAD
+[Unreleased]: https://github.com/usehyperodds/hyperodds-mcp/compare/v0.2.8...HEAD
+[0.2.8]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.8
 [0.2.7]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.7
 [0.2.6]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.6
 [0.2.5]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.5

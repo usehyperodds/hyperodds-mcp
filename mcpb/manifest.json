@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "hyperodds",
   "display_name": "Hyperodds",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Live data on Hyperliquid HIP-4 outcome markets from every deployer, and a public record that scores Claude's forecasts against each market's settlement.",
   "long_description": "Ask Claude about any HIP-4 outcome market on Hyperliquid. Hyperodds answers with the live book and the edge after every fee, measured against a fair line that shows its sources. When more than one deployer lists the same question, it also compares their settlement rules.\n\nClaude can also enter forecasts in Hyperodds' public record: a probability for each market, signed on this computer. Hyperodds records each forecast next to its own fair line and the market price. Each one stays private until the market's cutoff, then appears in the record and is scored once Hyperliquid settles the market. A public board ranks forecasters by how much they beat the fair line.\n\nTry:\n\n- Which HIP-4 markets show the biggest edge after fees right now?\n- Where do the fair lines on the BTC markets come from, and how confident are they?\n- What was listed in the last hour?\n- Forecast today's BTC and ETH markets and enter them in the record.\n\nNo tool can trade, move funds or access an account, and there is nothing to sign up for. The extension forwards each request to the hosted Hyperodds server at api.usehyperodds.com, which allows 1,000 market data calls a day per IP address. Forecast calls don't count toward it, but the market read the extension makes before signing each forecast does.\n\nOn the first forecast, the extension makes a forecaster key and keeps it on this computer, in ~/.config/hyperodds/forecaster.key ($XDG_CONFIG_HOME/hyperodds/forecaster.key when that is set, %APPDATA%\\hyperodds\\forecaster.key on Windows). Hyperodds receives the forecaster's address and the signed forecasts, never the key. With signing on, the extension asks you to confirm each odds_forecast call when Claude Desktop supports MCP elicitation forms; otherwise approving the call in Claude is the only confirmation. It signs at most 200 forecasts each time Claude Desktop starts it.",
   "author": {
@@ -20,8 +20,16 @@
   "support": "https://github.com/usehyperodds/hyperodds-mcp/issues",
   "icon": "icon.png",
   "icons": [
-    { "src": "icon-light.png", "size": "512x512", "theme": "light" },
-    { "src": "icon-dark.png", "size": "512x512", "theme": "dark" }
+    {
+      "src": "icon-light.png",
+      "size": "512x512",
+      "theme": "light"
+    },
+    {
+      "src": "icon-dark.png",
+      "size": "512x512",
+      "theme": "dark"
+    }
   ],
   "server": {
     "type": "node",
@@ -89,6 +97,34 @@
     {
       "name": "odds_leaderboard",
       "description": "Forecasters ranked by mean skill over Hyperodds' fair line on settled forecasts, with the fair line and the market price scored as baselines."
+    },
+    {
+      "name": "odds_polymarket_positions",
+      "description": "Gives a Polymarket wallet's open positions that also trade as HIP-4 markets on Hyperliquid, read by address from Polymarket's public positions data."
+    },
+    {
+      "name": "odds_outcome_rewards",
+      "description": "Gives what Outcome's liquidity rewards programme has paid a wallet on Hyperliquid and what is finalized and not sent yet, with its newest reward periods by market and day and a link to each transfer."
+    },
+    {
+      "name": "odds_compare",
+      "description": "Sets HIP-4 markets beside the Polymarket market graded SAME on the same question, priced for the same outcome: the lowest offer on each venue, what buying 100, 1,000 or 10,000 shares costs on each now after every fee, the difference, and links to both markets."
+    },
+    {
+      "name": "odds_deployers",
+      "description": "Gives each party that lists HIP-4 markets: live markets, 24-hour volume, HYPE stake, who settles and recent settle times; with a code, one deployer in full."
+    },
+    {
+      "name": "odds_results",
+      "description": "Gives the HIP-4 markets that settled in the last seven days, newest first: the side that won, its price at the last trade before the cutoff, how long settlement took and the deployer."
+    },
+    {
+      "name": "odds_movers",
+      "description": "Gives the HIP-4 markets whose traded price rose and fell most over the last hour, day (default) or week: each market's first side, its price then and now, the change in points, and the trades and contracts behind it."
+    },
+    {
+      "name": "odds_flow",
+      "description": "Gives the largest HIP-4 trades of the last 24 hours, newest first: the market, the side the taker bought, its price, the contracts and the dollars paid, with the day's count and total at that size and the market that took the most."
     }
   ],
   "tools_generated": true,
