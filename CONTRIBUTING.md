@@ -45,7 +45,7 @@ By contributing, you agree to release your work under the [MIT license](LICENSE)
 ## Releases
 
 Maintainers release from `main`: bump the version in `package.json`, `package-lock.json`,
-`mcpb/manifest.json` and the README's pinned client entries (a test checks the pins), move the
+`mcpb/manifest.json`, `server.json` and the README's pinned client entries (tests check the pins), move the
 changelog's Unreleased entries under the new version in [CHANGELOG.md](CHANGELOG.md), and push a
 `vX.Y.Z` tag. The release workflow runs in two jobs. The first checks out the tag without keeping
 its credentials, installs with `npm ci --ignore-scripts`, runs every check, confirms the tag matches
@@ -56,3 +56,13 @@ extension, publishes the packed package to npm with provenance, so the package l
 commit and workflow that built it, and opens the GitHub release from the version's changelog entry,
 with the extension and its SHA-256. If a run fails partway, re-run it: it skips what an earlier run
 already published.
+
+The official MCP Registry is a separate publication. `server.json` keeps the existing
+`com.usehyperodds/mcp` name and describes the hosted Streamable HTTP endpoint. Check its description
+against the current tools, including signed forecast submissions and read-only equity research.
+Registry metadata is immutable after publication: use a new version, and confirm the published
+entry matches the reviewed file. Follow the registry's
+[publishing guide](https://modelcontextprotocol.io/registry/quickstart) and
+[versioning rules](https://modelcontextprotocol.io/registry/versioning). The npm release workflow
+does not publish registry metadata. A repository metadata correction alone changes neither an
+already published npm version nor the active registry entry.

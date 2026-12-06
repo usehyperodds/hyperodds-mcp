@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.usehyperodds/mcp",
+  "title": "Hyperodds",
+  "description": "Hyperliquid HIP-4 data, Lighter equity research and signed forecasts in a public record.",
+  "version": "0.2.9",
+  "repository": {
+    "url": "https://github.com/usehyperodds/hyperodds-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://usehyperodds.com/docs/mcp",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.usehyperodds.com/mcp"
+    }
+  ]
+}
