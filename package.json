@@ -1,6 +1,6 @@
 {
   "name": "@hyperodds/mcp",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "Hyperliquid HIP-4 market data, Lighter equity research and forecasts signed on your machine for Hyperodds' public record, through a local MCP bridge.",
   "keywords": [
     "mcp",
