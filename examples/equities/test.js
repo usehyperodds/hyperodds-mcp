@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,6 +94,7 @@ function run(script, args = [], env = {}) {
         ...process.env,
         HYPERODDS_MCP_URL: url,
         HYPERODDS_FORECAST_KEY: TEST_KEY,
+        HYPERODDS_FORECAST_KEY_FILE: "",
         XDG_CONFIG_HOME: join(work, "config"),
         ...env,
       },
@@ -139,6 +140,18 @@ test("--submit starts the local bridge and sends only a signed forecast after it
   assert.equal(calls[1].args.signed.type, "EquityForecast");
   assert.ok(calls[1].args.signed.signature);
   assert.ok(!JSON.stringify(calls).includes(TEST_KEY));
+});
+
+test("--submit reuses the forecaster key in the selected config directory", async () => {
+  calls.length = 0;
+  const config = join(work, "pilot-config");
+  const env = { HYPERODDS_FORECAST_KEY: "", XDG_CONFIG_HOME: config };
+  await run("forecast.ts", [TERMS.contract.id, "6200", "--submit"], env);
+  assert.ok(existsSync(join(config, "hyperodds", "forecaster.key")));
+  const forecaster = calls[0].args.forecaster;
+  calls.length = 0;
+  await run("forecast.ts", [TERMS.contract.id, "6300", "--submit"], env);
+  assert.equal(calls[0].args.forecaster, forecaster);
 });
 
 test("invalid CLI probability fails before connecting", async () => {
