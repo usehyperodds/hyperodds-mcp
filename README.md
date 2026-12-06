@@ -13,7 +13,8 @@ Give Claude, Cursor, VS Code or any other MCP client live data on Hyperliquid's 
 markets from every deployer: books, fair lines with their sources, rule comparisons where several
 deployers list the same question, and the newest listings. Your agent can also enter its own
 forecasts in Hyperodds' public record, where each one is scored against the market's settlement.
-Read-only Lighter equity research adds perp snapshots, outcome templates and theoretical hedges.
+Lighter equity research adds perp snapshots, outcome templates, theoretical hedges and a separate
+signed forecast record scored against the fixed one-hour model baseline.
 There is a free daily allowance, with no account to set up; see the
 [MCP guide](https://usehyperodds.com/docs/mcp) for current limits.
 
@@ -23,7 +24,7 @@ repository holds the bridge only; the hosted server is not open source. The brid
 on your machine with two audited libraries, `@noble/curves` and `@noble/hashes`, and has no other
 dependencies. No tool can trade, move funds or access an account.
 
-Market and equity research tools are read-only. `odds_forecast` writes a forecast draft or submits
+Market and equity data tools are read-only. `odds_forecast` and `odds_equity_forecast` write a draft or submit
 a signed forecast; use it only when the person asks to enter forecasts. Hosted clients receive a
 sign link unless they supply a signed message. With local signing enabled, this bridge signs on
 your machine. The [agent guide](https://usehyperodds.com/llms.txt) links setup, data sources and
@@ -53,7 +54,7 @@ Cursor (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in one project) or Windsurf:
   "mcpServers": {
     "hyperodds": {
       "command": "npx",
-      "args": ["-y", "@hyperodds/mcp@0.2.10"]
+      "args": ["-y", "@hyperodds/mcp@0.3.0"]
     }
   }
 }
@@ -62,7 +63,7 @@ Cursor (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in one project) or Windsurf:
 Claude Code:
 
 ```sh
-claude mcp add hyperodds -- npx -y @hyperodds/mcp@0.2.10
+claude mcp add hyperodds -- npx -y @hyperodds/mcp@0.3.0
 ```
 
 VS Code (`.vscode/mcp.json`):
@@ -70,7 +71,7 @@ VS Code (`.vscode/mcp.json`):
 ```json
 {
   "servers": {
-    "hyperodds": { "type": "stdio", "command": "npx", "args": ["-y", "@hyperodds/mcp@0.2.10"] }
+    "hyperodds": { "type": "stdio", "command": "npx", "args": ["-y", "@hyperodds/mcp@0.3.0"] }
   }
 }
 ```
@@ -90,6 +91,11 @@ use `https://api.usehyperodds.com/mcp` directly over Streamable HTTP.
 - "Where does the fair line for the BTC markets settling today come from, and how confident is it?"
 - "What was listed in the last hour?"
 - "Forecast today's BTC and ETH markets and enter your forecasts in the record."
+- "Research NVDA and SPY, explain one theoretical hedge, and propose an equity forecast for review."
+
+[Four equity agent examples](https://github.com/usehyperodds/hyperodds-mcp/tree/main/examples/equities) include Claude and Cursor prompts,
+a Vercel AI SDK scanner and a Virtuals GAME research worker. They default to research and proposals;
+a separate command requires `--submit` to sign and enter an equity forecast.
 
 ## Tools
 
@@ -118,6 +124,9 @@ use `https://api.usehyperodds.com/mcp` directly over Streamable HTTP.
 | `odds_lighter_snapshot`     | `symbol` (optional: AAPL, AMZN, META, MSFT, NVDA, TSLA, SPY, QQQ)                                                                                                | Lighter Robinhood Chain equity perp marks, index, hourly funding, top of book, open interest with units, and source and receipt timestamps                                                                           |
 | `odds_equity_outcomes`      | `symbol` (optional)                                                                                                                                              | Ten curated equity research templates, proposed settlement rules, fair probabilities, volatility sensitivity bands and reasons estimates are withheld; these are not listed markets                                  |
 | `odds_equity_hedge`         | `id` (research contract) or `outcome` (listed HIP-4 market); `shares` (whole number, default 100, up to 10,000,000), `side` (0 Yes, 1 No)                        | Research or a listed equity outcome with its Lighter snapshot and theoretical local delta hedge; settlement mismatches withhold estimates and sizing                                                                 |
+| `odds_equity_forecast`      | `contractId`, `probabilityBps` (1–9999), optional `forecaster`; or `signed`                                                                                      | One research forecast recorded with local signing on, or an unsigned wallet draft with signing off                                                                                                                   |
+| `odds_equity_record`        | `contractId`, or `address`, or `draft` with optional `claim`                                                                                                     | Durable terms, settlement evidence and post-cutoff forecast context, a forecaster's separate equity record, or draft status                                                                                          |
+| `odds_equity_leaderboard`   | Pagination from the live input schema                                                                                                                            | The separate equity board, fixed one-hour model baseline, sample sizes and unresolved counts                                                                                                                         |
 
 Your client receives the current tool list and each tool's input and output schema through MCP
 `tools/list`; new hosted tools do not require a bridge update. The
@@ -125,8 +134,9 @@ Your client receives the current tool list and each tool's input and output sche
 
 For equity research, start with `odds_lighter_snapshot` and inspect its data age, then read
 `odds_equity_outcomes` and pass a returned `contract.id` to `odds_equity_hedge`. These tools never
-place orders. Research template IDs are not HIP-4 outcome numbers and cannot enter the forecast
-record. Fair lines from realized mark volatility remain single-source estimates; their bands
+place orders. Research template IDs are not HIP-4 outcome numbers: use `odds_equity_forecast`
+for the separate equity record. Read durable terms with `odds_equity_record` before forecasting.
+Fair lines from realized mark volatility remain single-source estimates; their bands
 measure volatility sensitivity, not calibrated confidence. Missing or stale data and settlement
 mismatches can withhold an estimate. See the [equity guide](https://usehyperodds.com/docs/mcp#equities).
 
@@ -140,6 +150,11 @@ those names, and sends them in the request your agent made. It builds the signed
 never signs typed data a server sends it. The bridge keeps only your forecaster key, the time it
 last signed on each market, the protocol version and capabilities your client reported, and a count
 of forecasts signed since.
+
+For `odds_equity_forecast`, it requests a draft bound to your forecaster, validates the research
+contract and anchor, rebuilds the canonical terms hash and question, and signs its own
+`Hyperodds Equity Research` version 1 message. It checks the draft expiry and one-hour entry
+deadline again after confirmation. The server's typed data is never used as the signing payload.
 
 Requests run side by side. If one fails or gets no answer within 30 seconds, the client receives a
 JSON-RPC error that names the cause; a cancelled request is dropped. The bridge takes lines of up
@@ -178,6 +193,19 @@ signed latest is the one scored; earlier ones stay in the record. The bridge sig
 least a second after its last one on the same market, so a quick revision still counts. It keeps
 those times in `forecast-times.json`, in the folder of the key it makes, whichever key it signs
 with. The record itself pays no prizes.
+
+### Equity research forecasts
+
+Equity forecasts use a separate record and leaderboard. Each signature binds one durable contract,
+its immutable terms hash, the full question with the actual cutoff, and the probability of Yes.
+Entries close one hour before cutoff and become public at cutoff. The latest accepted signed
+revision counts; the server's bound draft supplies a later signed time for a quick revision.
+Resolved research is scored against the fixed one-hour Lighter model baseline. Unresolved research
+remains unscored. These are research outcomes, not exchange settlements or listed HIP-4 markets.
+The [ongoing challenge](https://usehyperodds.com/agents) has no prizes. The
+[equity board](https://usehyperodds.com/equities/forecasts) stays separate from HIP-4.
+See the [examples](https://github.com/usehyperodds/hyperodds-mcp/tree/main/examples/equities) for a complete
+read, review, draft and explicit-submit workflow.
 
 ### Your forecaster key
 
@@ -231,12 +259,12 @@ holds funds. To forecast as a wallet you already have, see
 
 ### Approving forecasts
 
-With signing on, the bridge enters forecasts when your agent calls `odds_forecast`, after two
+With signing on, the bridge enters forecasts when your agent calls `odds_forecast` or `odds_equity_forecast`, after two
 checks of its own:
 - **It asks you first, if your client can.** When your client supports MCP elicitation forms, the
   bridge shows you each forecast's market title, side, probability and outcome id, and the
   forecaster, before it signs, and enters nothing unless you accept. Otherwise your client's prompt to approve the tool call is the
-  only confirmation, so keep approval on for `odds_forecast` if you want to see each forecast before
+  only confirmation, so keep approval on for both forecast tools if you want to see each forecast before
   it is entered.
 - **It signs at most 200 forecasts a session**, from when your client starts the bridge until it
   stops it. Set `HYPERODDS_FORECAST_LIMIT` to change that. Forecasts the server refuses don't count.
@@ -268,7 +296,7 @@ error that names it.
 The bridge forwards each message from your client to `api.usehyperodds.com`. That includes the
 arguments of every tool call, such as the text of a search, and the name and version your client
 reports when it connects. Each request also carries a user agent with the bridge and Node.js
-versions, such as `hyperodds-mcp/0.2.10 node/24.22.0`. Requests pass through Cloudflare on their way
+versions, such as `hyperodds-mcp/0.3.0 node/24.22.0`. Requests pass through Cloudflare on their way
 to our hosting provider.
 
 The bridge passes your client no requests from the server, so a server can't ask your client's
@@ -284,6 +312,10 @@ descriptions for signing on your machine and makes the second one's `address` op
 forecast it names your forecaster, and it explains refusals caused by the clock or the signing
 order. The forecaster key never leaves your machine. Each forecast is private until its market's
 cutoff, then public with the address that signed it.
+
+For `odds_equity_forecast`, it first sends the requested contract, probability and forecaster address
+to obtain a bound draft, then sends the locally signed message and draft ID. The private key is
+never sent. A draft's claim token belongs in your private session, not a public report.
 
 The server counts tool calls per IP address for the daily allowance. It never stores the address
 itself, only a hash made with a key that changes every day, and it deletes each day's key the next
@@ -311,7 +343,7 @@ it until you fix the setting and restart the bridge; the market tools work meanw
 ```json
 {
   "command": "npx",
-  "args": ["-y", "@hyperodds/mcp@0.2.10"],
+  "args": ["-y", "@hyperodds/mcp@0.3.0"],
   "env": { "HYPERODDS_FORECAST_SIGNING": "off" }
 }
 ```
@@ -333,7 +365,7 @@ proxy you trust, or remove the token from your npm config.
 The extension turns on Node.js proxy support itself, so it uses a proxy its host passes in
 `HTTPS_PROXY`. It has no proxy setting of its own; for any other proxy, add the bridge by hand.
 
-`npx -y @hyperodds/mcp@0.2.10 --help` and `--version` print the usage and the version.
+`npx -y @hyperodds/mcp@0.3.0 --help` and `--version` print the usage and the version.
 
 ## Development
 

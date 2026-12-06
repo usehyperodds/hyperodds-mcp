@@ -127,6 +127,7 @@ describe("Claude Desktop extension", () => {
         "LICENSE",
         "dist/bridge.js",
         "dist/cli.js",
+        "dist/equity.js",
         "dist/forecast.js",
         "dist/key.js",
         "dist/proxy.js",
