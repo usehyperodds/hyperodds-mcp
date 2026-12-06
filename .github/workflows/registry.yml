@@ -1,0 +1,127 @@
+name: registry
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Published release tag
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to publish or verify
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-registry
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish and verify registry metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: mcp-registry
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      MCP_PUBLISHER_VERSION: v1.8.21
+      MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+    steps:
+      - name: read metadata from the published tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" > tag.json
+          gh release view "$RELEASE_TAG" --json tagName,isDraft > release.json
+          for file in package.json server.json; do
+            gh api "repos/$GH_REPO/contents/$file?ref=$RELEASE_TAG" --jq .content | base64 --decode > "$file"
+          done
+          python3 - <<'PY'
+          import json, os, urllib.parse, urllib.request
+
+          def read(path):
+              with open(path) as file:
+                  return json.load(file)
+
+          tag = os.environ["RELEASE_TAG"]
+          package = read("package.json")
+          server = read("server.json")
+          release = read("release.json")
+          assert release == {"isDraft": False, "tagName": tag}, "Release must already be published"
+          assert package["name"] == "@hyperodds/mcp"
+          assert tag == "v" + package["version"] == "v" + server["version"], "Release versions differ"
+          assert server["name"] == "com.usehyperodds/mcp"
+          assert server["remotes"] == [{"type": "streamable-http", "url": "https://api.usehyperodds.com/mcp"}]
+          url = "https://registry.npmjs.org/@hyperodds%2Fmcp/" + urllib.parse.quote(package["version"], safe="")
+          with urllib.request.urlopen(url, timeout=30) as response:
+              published = json.load(response)
+          assert published["name"] == package["name"] and published["version"] == package["version"], "npm release missing"
+          PY
+
+      - name: install the pinned publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/$archive"
+          printf '%s  %s\n' "$MCP_PUBLISHER_SHA256" "$archive" | sha256sum --check --strict
+          tar xzf "$archive" mcp-publisher
+          ./mcp-publisher validate server.json
+
+      - name: authenticate with the domain identity
+        env:
+          MCP_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$MCP_PRIVATE_KEY"
+          ./mcp-publisher login dns --domain usehyperodds.com
+
+      - name: publish missing metadata and verify the record
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, time, urllib.error, urllib.parse, urllib.request
+
+          with open("server.json") as file:
+              expected = json.load(file)
+          name = urllib.parse.quote(expected["name"], safe="")
+          version = urllib.parse.quote(expected["version"], safe="")
+          url = f"https://registry.modelcontextprotocol.io/v0.1/servers/{name}/versions/{version}"
+
+          def fetch():
+              try:
+                  request = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as error:
+                  if error.code == 404:
+                      return None
+                  raise
+
+          record = fetch()
+          if record is None:
+              subprocess.run(["./mcp-publisher", "publish", "server.json"], check=True)
+              for attempt in range(6):
+                  record = fetch()
+                  if record is not None:
+                      break
+                  if attempt < 5:
+                      time.sleep(5)
+          assert record is not None, "Published version is not readable from the Registry"
+          assert record["server"] == expected, "Immutable Registry metadata differs from the release tag"
+          official = record["_meta"]["io.modelcontextprotocol.registry/official"]
+          assert official["status"] == "active", "Registry version is not active"
+          print(f"Verified {expected['name']} {expected['version']} (latest: {official['isLatest']})")
+          PY
+
+      - name: remove registry credentials
+        if: always()
+        run: rm -f "$HOME/.config/mcp-publisher/token.json"

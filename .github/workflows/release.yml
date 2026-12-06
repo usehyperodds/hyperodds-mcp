@@ -103,3 +103,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+
+  registry:
+    name: publish to the MCP Registry
+    needs: publish
+    uses: ./.github/workflows/registry.yml
+    with:
+      tag: ${{ github.ref_name }}
