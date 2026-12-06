@@ -16,6 +16,20 @@ const read = (path) => readFileSync(join(root, path), "utf8");
 const pkg = JSON.parse(read("package.json"));
 const manifest = JSON.parse(read("mcpb/manifest.json"));
 
+test("discovery metadata describes the same capabilities and endpoint", () => {
+  const registry = JSON.parse(read("server.json"));
+  assert.equal(registry.name, "com.usehyperodds/mcp");
+  assert.equal(registry.version, pkg.version);
+  assert.equal(registry.websiteUrl, manifest.documentation);
+  assert.deepEqual(registry.remotes, [{ type: "streamable-http", url: "https://api.usehyperodds.com/mcp" }]);
+  assert.ok(registry.description.length <= 100);
+  for (const description of [registry.description, pkg.description, manifest.description]) {
+    assert.match(description, /equity research/i);
+    assert.match(description, /forecast/i);
+    assert.doesNotMatch(description, /^read.only/i);
+  }
+});
+
 describe("Claude Desktop extension", () => {
   let work;
   let server;

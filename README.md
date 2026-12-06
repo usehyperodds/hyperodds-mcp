@@ -13,13 +13,21 @@ Give Claude, Cursor, VS Code or any other MCP client live data on Hyperliquid's 
 markets from every deployer: books, fair lines with their sources, rule comparisons where several
 deployers list the same question, and the newest listings. Your agent can also enter its own
 forecasts in Hyperodds' public record, where each one is scored against the market's settlement.
-Free, with no account to set up.
+Read-only Lighter equity research adds perp snapshots, outcome templates and theoretical hedges.
+There is a free daily allowance, with no account to set up; see the
+[MCP guide](https://usehyperodds.com/docs/mcp) for current limits.
 
 `@hyperodds/mcp` is a bridge. It runs on your machine over stdio and forwards each request to the
 hosted Hyperodds MCP server at `api.usehyperodds.com/mcp`, where the tools and their data run. This
 repository holds the bridge only; the hosted server is not open source. The bridge signs forecasts
 on your machine with two audited libraries, `@noble/curves` and `@noble/hashes`, and has no other
 dependencies. No tool can trade, move funds or access an account.
+
+Market and equity research tools are read-only. `odds_forecast` writes a forecast draft or submits
+a signed forecast; use it only when the person asks to enter forecasts. Hosted clients receive a
+sign link unless they supply a signed message. With local signing enabled, this bridge signs on
+your machine. The [agent guide](https://usehyperodds.com/llms.txt) links setup, data sources and
+the public record's rules. `server.json` describes the hosted endpoint for the official MCP Registry.
 
 ## Quick start
 
@@ -98,7 +106,7 @@ use `https://api.usehyperodds.com/mcp` directly over Streamable HTTP.
 | `odds_leaderboard`          | `limit` (up to 100), `offset`                                                                                                                                    | Forecasters ranked by skill over Hyperodds' fair line, with the fair line and the market price scored as baselines                                                                                                   |
 | `odds_polymarket_positions` | `address` (a Polymarket wallet), `limit`, `offset`                                                                                                               | The wallet's open positions that also trade as HIP-4 markets: Polymarket's price, the same shares of the matching HIP-4 side after fees, the difference, the match grade and both links; unmatched positions counted |
 | `odds_outcome_rewards`      | `address`, `limit`                                                                                                                                               | What Outcome's liquidity rewards programme has paid the wallet and what is pending, with its newest reward periods and a link to each transfer                                                                       |
-| `odds_compare`              | `category`, `deployer`, `shares` (100, 1,000 or 10,000), `includeClose`, `limit`                                                                                 | HIP-4 markets beside the Polymarket market graded SAME: both lowest offers, the cost of the same shares on each after every fee, the difference, Kalshi where it matches, and links                                  |
+| `odds_compare`              | `category`, `deployer`, `shares` (100, 1,000 or 10,000), `includeClose`, `limit`                                                                                 | HIP-4 markets beside the Polymarket market graded SAME: both lowest offers, the cost of the same shares on each after every fee, the difference, and links                                                           |
 | `odds_deployers`            | `code` (optional), `limit`                                                                                                                                       | Every deployer's live markets, volume, categories, HYPE stake, who settles and recent settle times; with a code, that deployer's markets and latest settlements                                                      |
 | `odds_results`              | `category`, `deployer`, `day`, `limit`                                                                                                                           | Markets settled in the last seven days with the side that won, its last price before the cutoff and the settle time, plus how often the favourite won                                                                |
 | `odds_movers`               | `window` (`1h`, `24h`, `7d`), `category`, `limit`                                                                                                                | The biggest rises and falls in the first side's price, with the price then and now, the change and the trades behind it                                                                                              |
@@ -107,9 +115,20 @@ use `https://api.usehyperodds.com/mcp` directly over Streamable HTTP.
 | `odds_report`               | `week` (an ISO week such as `2026-w48`; the latest by default)                                                                                                   | One finished week's HIP-4 report: trades and contracts, markets listed and settled, how often the favourite won, the most traded markets and the biggest moves                                                       |
 | `odds_activity`             | `window` (`24h`, `7d`)                                                                                                                                           | How many wallets trade HIP-4 over a day, a week and each of the last 30 days, and the markets the most wallets traded; counts only, never an address                                                                 |
 | `odds_position`             | `address`, `outcome`, `side` (0 or 1, optional)                                                                                                                  | One wallet's position on one market as its share page shows it: side, shares, average entry, the price now or at exit and the change, with links to the page and its card                                            |
+| `odds_lighter_snapshot`     | `symbol` (optional: AAPL, AMZN, META, MSFT, NVDA, TSLA, SPY, QQQ)                                                                                                | Lighter Robinhood Chain equity perp marks, index, hourly funding, top of book, open interest with units, and source and receipt timestamps                                                                           |
+| `odds_equity_outcomes`      | `symbol` (optional)                                                                                                                                              | Ten curated equity research templates, proposed settlement rules, fair probabilities, volatility sensitivity bands and reasons estimates are withheld; these are not listed markets                                  |
+| `odds_equity_hedge`         | `id` (research contract) or `outcome` (listed HIP-4 market); `shares` (whole number, default 100, up to 10,000,000), `side` (0 Yes, 1 No)                        | Research or a listed equity outcome with its Lighter snapshot and theoretical local delta hedge; settlement mismatches withhold estimates and sizing                                                                 |
 
-Your client receives each tool's input and output schema when it connects. The
+Your client receives the current tool list and each tool's input and output schema through MCP
+`tools/list`; new hosted tools do not require a bridge update. The
 [MCP guide](https://usehyperodds.com/docs/mcp) explains the numbers.
+
+For equity research, start with `odds_lighter_snapshot` and inspect its data age, then read
+`odds_equity_outcomes` and pass a returned `contract.id` to `odds_equity_hedge`. These tools never
+place orders. Research template IDs are not HIP-4 outcome numbers and cannot enter the forecast
+record. Fair lines from realized mark volatility remain single-source estimates; their bands
+measure volatility sensitivity, not calibrated confidence. Missing or stale data and settlement
+mismatches can withhold an estimate. See the [equity guide](https://usehyperodds.com/docs/mcp#equities).
 
 ## How it works
 
@@ -137,7 +156,7 @@ after every fee, including the fee Hyperliquid takes at settlement, for a $100 o
 Price markets take their fair line from Deribit and Bybit option surfaces, moving toward realized
 volatility on the Hyperliquid perp in the last two hours before settlement; underlyings without
 listed options, such as stocks, indices and commodities, use that realized volatility alone. Sports
-and events take theirs from matched Polymarket and Kalshi quotes. Fair lines are estimates: edge rankings only use lines with a `fairConfidence` of at least
+and events take theirs from matched Polymarket quotes. Fair lines are estimates: edge rankings only use lines with a `fairConfidence` of at least
 0.5 and more than one source, so check both before acting on one.
 
 ## Forecasts
