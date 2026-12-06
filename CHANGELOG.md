@@ -5,6 +5,18 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
+### Added
+
+- Local signing for `odds_equity_forecast`, binding a durable research contract, its canonical
+  terms hash and actual cutoff in a separate EIP-712 domain. Bound drafts are validated locally
+  and checked again after confirmation. Equity and HIP-4 entries share the session signing cap.
+- Equity record and leaderboard discovery, with a fixed one-hour model baseline and a separate
+  research forecast history.
+- Public Claude, Cursor, Vercel AI SDK and Virtuals GAME equity examples, a read-only smoke check,
+  and an unsigned-draft command that requires `--submit` to enter the record.
+
 ## [0.2.10] - 2026-12-06
 
 ### Changed
@@ -214,7 +226,9 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - When `HYPERODDS_MCP_URL` points elsewhere, errors name that URL.
 - Closing stdin, the protocol's way to stop a server, drops what is in flight and exits.
 
-[Unreleased]: https://github.com/usehyperodds/hyperodds-mcp/compare/v0.2.9...HEAD
+[Unreleased]: https://github.com/usehyperodds/hyperodds-mcp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.0
+[0.2.10]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.10
 [0.2.9]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.9
 [0.2.8]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.8
 [0.2.7]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.7

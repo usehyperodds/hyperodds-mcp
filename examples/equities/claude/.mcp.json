@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hyperodds": {
+      "type": "http",
+      "url": "https://api.usehyperodds.com/mcp"
+    }
+  }
+}

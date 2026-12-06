@@ -9,6 +9,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { checkEquityArguments, type EquityEntry, equityDigest, equityMessage } from "./equity.js";
 import {
   checkArguments,
   checkEntries,
@@ -241,7 +242,7 @@ export class Bridge {
     if (off && msg.method === "tools/call") {
       const { name, arguments: args } = msg.params ?? {};
       const fix = "Fix it in your MCP client's settings for this server, then restart the bridge.";
-      if (name === "odds_forecast")
+      if (name === "odds_forecast" || name === "odds_equity_forecast")
         return toolError(
           id,
           `Nothing was entered: this bridge refuses forecasts until a setting is fixed. ${off} ${fix} The market tools work meanwhile.`,
@@ -258,6 +259,8 @@ export class Bridge {
     const keys = this.opts.keys;
     if (keys && msg.method === "tools/call") {
       const { name, arguments: args } = msg.params ?? {};
+      if (name === "odds_equity_forecast" && isRecord(args) && args.signed === undefined)
+        return this.equityForecast(msg, id, args, keys, signal);
       if (
         name === "odds_forecast" &&
         isRecord(args) &&
@@ -274,6 +277,84 @@ export class Bridge {
     const response = await this.send(msg, id, signal);
     if (keys && msg.method === "tools/list" && response) annotate(response);
     return response;
+  }
+
+  private async equityForecast(msg: Message, id: Id, args: Json, keys: KeySource, signal: AbortSignal) {
+    let entry: EquityEntry;
+    try {
+      entry = checkEquityArguments(args);
+    } catch (error) {
+      if (!(error instanceof EntryError)) throw error;
+      return toolError(id, error.message);
+    }
+    let signer: Signer | null;
+    try {
+      signer = openKey(keys, args.forecaster === undefined);
+    } catch (error) {
+      return this.refuse(id, (error as Error).message);
+    }
+    if (
+      !signer ||
+      (args.forecaster !== undefined && String(args.forecaster).toLowerCase() !== signer.address)
+    )
+      return this.send(msg, id, signal);
+
+    const limit = this.opts.forecastLimit ?? FORECAST_LIMIT;
+    if (this.signed >= limit)
+      return this.refuse(
+        id,
+        `Nothing was entered: this bridge has reached its ${limit}-forecast session limit. HYPERODDS_FORECAST_LIMIT sets the limit.`,
+      );
+    this.signed++;
+    let mayBeRecorded = false;
+    try {
+      const readId = `hyperodds-mcp-read-${++this.reads}`;
+      const response = await this.send(
+        { ...withArguments(msg, { ...entry, forecaster: signer.address }), id: readId },
+        readId,
+        signal,
+      );
+      if (!response) return toolError(id, "Nothing was entered: no equity draft was returned.");
+      if (response.error || response.result?.isError) return { ...response, id };
+      const draft = response.result?.structuredContent;
+      if (isRecord(draft) && draft.status === "refused") return { ...response, id };
+      let signable: ReturnType<typeof equityMessage>;
+      try {
+        signable = equityMessage(draft, entry, signer.address, (this.opts.now ?? Date.now)());
+      } catch (error) {
+        return this.refuse(id, (error as Error).message);
+      }
+      if (this.confirms) {
+        const message = [
+          `Sign and enter this equity research forecast in Hyperodds' public record as forecaster ${signer.address}?`,
+          `${JSON.stringify(signable.message.market)}, Yes: ${entry.probabilityBps / 100}%.`,
+          `Contract: ${JSON.stringify(entry.contractId)}. Terms hash: ${signable.message.termsHash}.`,
+          "This is a scored research forecast. It places no order and moves no funds.",
+        ].join("\n");
+        if (!(await this.askConfirmation(message, signal)))
+          return toolError(id, "Nothing was entered: the person did not confirm this equity forecast.");
+      }
+      // Recheck the closing time after a person has had time to review the draft.
+      try {
+        signable = equityMessage(draft, entry, signer.address, (this.opts.now ?? Date.now)());
+      } catch (error) {
+        return this.refuse(id, (error as Error).message);
+      }
+      const signed = { ...signable, signature: signer.sign(equityDigest(signable.message)) };
+      mayBeRecorded = true;
+      const recorded = await this.send(withArguments(msg, { signed }), id, signal);
+      const data = recorded?.result?.structuredContent;
+      const status = isRecord(data) ? data.status : undefined;
+      if (recorded?.error || recorded?.result?.isError || status === "refused") mayBeRecorded = false;
+      else if (status === "recorded" && Array.isArray(recorded?.result?.content))
+        recorded.result.content.push({
+          type: "text",
+          text: `Signed on this computer by forecaster ${signer.address}. The equity forecast becomes public at its research cutoff.${this.opts.siteUrl ? ` Its record is ${new URL(`/equities/forecasts/${signer.address}`, this.opts.siteUrl).href}.` : ""}`,
+        });
+      return recorded;
+    } finally {
+      if (!mayBeRecorded) this.signed--;
+    }
   }
 
   /**
@@ -438,6 +519,21 @@ export class Bridge {
    * deciding; cancelling the tool call ends it.
    */
   private async confirm(entries: Named[], forecaster: string, signal: AbortSignal): Promise<boolean> {
+    const lines = entries.map(
+      (e) =>
+        `- ${JSON.stringify(e.market)}, ${JSON.stringify(e.side)}: ${e.probabilityBps / 100}% (outcome ${e.outcome})`,
+    );
+    const each = entries.length === 1 ? "It is" : "Each is";
+    return this.askConfirmation(
+      [
+        `Sign and enter ${theseForecasts(entries.length)} in Hyperodds' public record as forecaster ${forecaster}? ${each} the probability that the side named wins.`,
+        ...lines,
+      ].join("\n"),
+      signal,
+    );
+  }
+
+  private async askConfirmation(message: string, signal: AbortSignal): Promise<boolean> {
     const id = `hyperodds-mcp-${++this.asks}`;
     const answer = new Promise<Message>((done, fail) => {
       this.asked.set(id, done);
@@ -449,21 +545,12 @@ export class Bridge {
       if (signal.aborted) withdraw();
       else signal.addEventListener("abort", withdraw, { once: true });
     });
-    // Quoted as JSON: the names are the deployer's text, and must read as one line each.
-    const lines = entries.map(
-      (e) =>
-        `- ${JSON.stringify(e.market)}, ${JSON.stringify(e.side)}: ${e.probabilityBps / 100}% (outcome ${e.outcome})`,
-    );
-    const each = entries.length === 1 ? "It is" : "Each is";
     this.opts.write({
       jsonrpc: "2.0",
       id,
       method: "elicitation/create",
       params: {
-        message: [
-          `Sign and enter ${theseForecasts(entries.length)} in Hyperodds' public record as forecaster ${forecaster}? ${each} the probability that the side named wins.`,
-          ...lines,
-        ].join("\n"),
+        message,
         requestedSchema: { type: "object", properties: {} },
       },
     });
@@ -652,6 +739,11 @@ function annotate(response: Message): void {
     if (!isRecord(tool)) continue;
     const description = typeof tool.description === "string" ? tool.description : "";
     if (tool.name === "odds_forecast") tool.description = signsHere(description);
+    if (tool.name === "odds_equity_forecast")
+      tool.description = signsHere(
+        description,
+        "This bridge signs and submits on this computer when given contractId and probabilityBps. Give forecaster only for a sign link to another wallet.",
+      );
     if (tool.name !== "odds_forecast_record") continue;
     tool.description = `${description} ${RECORD_NOTE}`.trim();
     const schema = tool.inputSchema;
@@ -661,11 +753,11 @@ function annotate(response: Message): void {
 }
 
 /** The server's odds_forecast description, its sentences on the hosted flow replaced by this bridge's. */
-function signsHere(description: string): string {
+function signsHere(description: string, localFlow = SIGNS_HERE): string {
   const sentences = description.split(/(?<=\.)\s+/).filter(Boolean);
   const first = sentences.findIndex((s) => HOSTED_FLOW.test(s));
   const kept = sentences.filter((s) => !HOSTED_FLOW.test(s));
-  kept.splice(first < 0 ? kept.length : first, 0, SIGNS_HERE);
+  kept.splice(first < 0 ? kept.length : first, 0, localFlow);
   return [...kept, CAUTION].join(" ");
 }
 

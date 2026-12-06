@@ -1,0 +1,91 @@
+{
+  "network": "mainnet",
+  "record": {
+    "contract": {
+      "id": "aapl-daily-above:1796677200000:250",
+      "symbol": "AAPL",
+      "kind": "above",
+      "strike": 250,
+      "settleAt": 1796677200000,
+      "source": "lighter-rh-mark",
+      "windowSeconds": 300,
+      "priceMultiplier": 1,
+      "inclusive": false,
+      "timezone": "America/New_York",
+      "status": "research"
+    },
+    "templateId": "aapl-daily-above",
+    "anchor": {
+      "symbol": "AAPL",
+      "marketId": 10,
+      "source": "lighter-rh",
+      "sourceAt": 1796504399000,
+      "observedAt": 1796504399500,
+      "mark": 251,
+      "priceMultiplier": 1,
+      "fundingHourly": 0.000004,
+      "bid": 250.99,
+      "ask": 251.01
+    },
+    "createdAt": 1796504400000,
+    "rulesVersion": "observed-lighter-rh-twap-v1",
+    "modelVersion": "lighter-rh-realized-vol-v1"
+  },
+  "domain": {
+    "name": "Hyperodds Equity Research",
+    "version": "1",
+    "salt": "0xc39792a05cff7539d2e0315b8f48f8ba52d0d5633867ed004c25a66c4160eeb4"
+  },
+  "types": {
+    "EquityForecast": [
+      {
+        "name": "forecaster",
+        "type": "address"
+      },
+      {
+        "name": "contractId",
+        "type": "string"
+      },
+      {
+        "name": "termsHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "market",
+        "type": "string"
+      },
+      {
+        "name": "side",
+        "type": "string"
+      },
+      {
+        "name": "probabilityBps",
+        "type": "uint16"
+      },
+      {
+        "name": "time",
+        "type": "uint64"
+      },
+      {
+        "name": "nonce",
+        "type": "uint64"
+      }
+    ]
+  },
+  "primaryType": "EquityForecast",
+  "digest": "0xc12aad6c0e37d9ee2971a9ea4f0dc768304f55ea9daf1730d08630873d95a942",
+  "signed": {
+    "type": "EquityForecast",
+    "message": {
+      "forecaster": "0x875f122d7aa768f2121caa53b29d47c5b6487887",
+      "contractId": "aapl-daily-above:1796677200000:250",
+      "termsHash": "0x38e149ee4fbeebb7d16e1477a32eed62147915db5753fcfe0a0192c29851f6c9",
+      "market": "Equity research: AAPL above $250 at 2026-12-07T21:00:00.000Z",
+      "side": "Yes",
+      "probabilityBps": 8000,
+      "time": 1796558400,
+      "nonce": "18446744073709551615"
+    },
+    "signature": "0x97f10a8847a1422bc8a0a5d8fce0da0779fa6cddb2cf17958f6b484f3496c4174339eb979673cd191bb76da0d766f9ca244ce0c49fd7041c0e8cb010967b93ac1c"
+  }
+}

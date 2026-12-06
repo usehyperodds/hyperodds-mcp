@@ -1,0 +1,341 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { keccak_256 } from "@noble/hashes/sha3.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import { Bridge } from "../dist/bridge.js";
+import {
+  checkEquityArguments,
+  EQUITY_DOMAIN,
+  EQUITY_TYPES,
+  equityDigest,
+  equityMessage,
+  equityQuestion,
+  equityTermsHash,
+} from "../dist/equity.js";
+import { ENTRY, equityDraft, NOW, TERMS } from "./equity-fixture.js";
+import { TEST_ADDRESS, TEST_KEY } from "./vectors.js";
+
+const address = TEST_ADDRESS.toLowerCase();
+const vector = JSON.parse(readFileSync(new URL("./equity-vector.json", import.meta.url), "utf8"));
+const work = mkdtempSync(join(tmpdir(), "hyperodds-equity-test-"));
+after(() => rmSync(work, { recursive: true, force: true }));
+const call = (args, id = 1) => ({
+  jsonrpc: "2.0",
+  id,
+  method: "tools/call",
+  params: { name: "odds_equity_forecast", arguments: args },
+});
+const result = (data) => ({
+  content: [{ type: "text", text: JSON.stringify(data) }],
+  structuredContent: data,
+});
+
+function recover(message, signature) {
+  const bytes = hexToBytes(signature.slice(2));
+  const sig = Uint8Array.of(bytes[64] - 27, ...bytes.subarray(0, 64));
+  const point = secp256k1.Signature.fromBytes(sig, "recovered").recoverPublicKey(equityDigest(message));
+  return `0x${bytesToHex(keccak_256(point.toBytes(false).subarray(1)).subarray(12))}`;
+}
+
+test("equity domain, terms hash, digest and signature match the server's independent viem vector", () => {
+  assert.deepEqual({ ...EQUITY_DOMAIN, salt: `0x${bytesToHex(EQUITY_DOMAIN.salt)}` }, vector.domain);
+  assert.deepEqual(EQUITY_TYPES, vector.types);
+  assert.equal(equityTermsHash(vector.record), vector.signed.message.termsHash);
+  assert.equal(equityQuestion(vector.record), vector.signed.message.market);
+  assert.equal(`0x${bytesToHex(equityDigest(vector.signed.message))}`, vector.digest);
+  assert.equal(recover(vector.signed.message, vector.signed.signature), vector.signed.message.forecaster);
+});
+
+test("inclusive and range research questions preserve their threshold meaning", () => {
+  const terms = structuredClone(TERMS);
+  terms.contract.inclusive = true;
+  assert.match(equityQuestion(terms), /NVDA at or above \$150/);
+  terms.contract.kind = "below";
+  assert.match(equityQuestion(terms), /NVDA at or below \$150/);
+  terms.contract.kind = "range";
+  terms.contract.lo = 140;
+  terms.contract.hi = 160;
+  assert.match(equityQuestion(terms), /NVDA from \$140 to below \$160/);
+});
+
+function harness(options = {}) {
+  const out = [];
+  const sent = [];
+  const path = join(work, `keys-${Math.random().toString(36).slice(2)}`, "hyperodds", "forecaster.key");
+  const bridge = new Bridge({
+    url: "https://example.test/mcp",
+    label: "test",
+    write: (message) => out.push(message),
+    log: () => {},
+    userAgent: "test",
+    keys: { env: TEST_KEY, path, log: () => {} },
+    now: () => NOW,
+    ...options,
+    fetch: async (_url, init) => {
+      const request = JSON.parse(init.body);
+      sent.push(request);
+      let answer;
+      if (request.method === "initialize") answer = { protocolVersion: "2025-06-18" };
+      else if (request.method === "tools/list") answer = options.toolList ?? { tools: [] };
+      else if (request.params.arguments?.signed)
+        answer = options.submit?.(request) ?? result({ status: "recorded", id: 1 });
+      else answer = options.draft?.(request) ?? result(equityDraft(request.params.arguments));
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: answer }), {
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  const send = async (message) => {
+    bridge.receive(JSON.stringify(message));
+    await bridge.idle();
+  };
+  return { bridge, sent, out, send, path };
+}
+
+test("equity arguments reject ambiguous side, misspelled forecaster and invalid probabilities", () => {
+  assert.deepEqual(checkEquityArguments(ENTRY), ENTRY);
+  for (const extra of [
+    { side: 1 },
+    { forercaster: address },
+    { signed: {} },
+    { probabilityBps: 0 },
+    { probabilityBps: 10000 },
+    { probabilityBps: 50.1 },
+    { forecaster: "bad" },
+    { contractId: "x".repeat(201) },
+  ])
+    assert.throws(() => checkEquityArguments({ ...ENTRY, ...extra }), /takes only/);
+});
+
+test("equity terms hash binds every settlement and anchor field", () => {
+  const original = equityTermsHash(TERMS);
+  const mutations = [
+    (r) => {
+      r.contract.strike++;
+    },
+    (r) => {
+      r.contract.settleAt++;
+    },
+    (r) => {
+      r.contract.windowSeconds++;
+    },
+    (r) => {
+      r.contract.inclusive = true;
+    },
+    (r) => {
+      r.anchor.mark++;
+    },
+    (r) => {
+      r.anchor.marketId++;
+    },
+    (r) => {
+      r.rulesVersion = "another-rule";
+    },
+    (r) => {
+      r.modelVersion = "another-model";
+    },
+  ];
+  for (const mutate of mutations) {
+    const terms = structuredClone(TERMS);
+    mutate(terms);
+    assert.notEqual(equityTermsHash(terms), original);
+  }
+  assert.equal(equityQuestion(TERMS), "Equity research: NVDA above $150 at 2026-12-07T21:00:00.000Z");
+});
+
+test("the local message ignores server typed data and binds the requested forecast", () => {
+  const signed = equityMessage(equityDraft(), ENTRY, address, NOW);
+  assert.equal(signed.type, "EquityForecast");
+  assert.equal(signed.message.forecaster, address);
+  assert.equal(signed.message.probabilityBps, 6200);
+  assert.equal(signed.message.termsHash, equityTermsHash(TERMS));
+  assert.equal(signed.message.side, "Yes");
+});
+
+test("draft validation refuses changed terms, domain, signer, cutoff, time and nonce", () => {
+  const changes = [
+    { network: "testnet" },
+    { status: "recorded" },
+    { draftState: "signed" },
+    { forecaster: `0x${"2".repeat(40)}` },
+    { probabilityBps: 6199 },
+    { market: "different" },
+    { termsHash: `0x${"0".repeat(64)}` },
+    { side: "No" },
+    { nonce: "18446744073709551616" },
+    { nonce: "-1" },
+    { nonce: "01" },
+    { signedTime: NOW / 1000 + 121 },
+    { signedTime: NOW / 1000 - 601 },
+    { expiresAt: new Date(NOW).toISOString() },
+    { closesAt: new Date(TERMS.contract.settleAt).toISOString() },
+  ];
+  for (const change of changes)
+    assert.throws(() => equityMessage({ ...equityDraft(), ...change }, ENTRY, address, NOW), /did not match/);
+  const draft = equityDraft();
+  draft.contract.contract.strike++;
+  assert.throws(() => equityMessage(draft, ENTRY, address, NOW), /did not match/);
+  assert.throws(
+    () => equityMessage(equityDraft(), { ...ENTRY, contractId: "different" }, address, NOW),
+    /did not match/,
+  );
+});
+
+test("bridge fetches bound terms, signs locally and never sends the private key or claim", async () => {
+  const h = harness();
+  await h.send(call(ENTRY));
+  assert.equal(h.sent.length, 2);
+  assert.deepEqual(h.sent[0].params.arguments, { ...ENTRY, forecaster: address });
+  const { signed } = h.sent[1].params.arguments;
+  assert.equal(signed.draft, "equity-test-draft");
+  assert.equal(recover(signed.message, signed.signature), address);
+  assert.equal(h.out[0].result.structuredContent.status, "recorded");
+  assert.match(h.out[0].result.content.at(-1).text, /Signed on this computer/);
+  assert.ok(!JSON.stringify(h.sent).includes(TEST_KEY));
+  assert.ok(!JSON.stringify(h.sent).includes("private-test-claim"));
+});
+
+test("malformed arguments are refused before a key is created", async () => {
+  const h = harness({ keys: { path: join(work, "unused", "hyperodds", "forecaster.key"), log: () => {} } });
+  await h.send(call({ ...ENTRY, side: 1 }));
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.out[0].result.isError, true);
+  assert.ok(!existsSync(join(work, "unused")));
+});
+
+test("disabled signing and another forecaster pass through for an unsigned draft", async () => {
+  for (const [options, args] of [
+    [{ keys: undefined }, ENTRY],
+    [{}, { ...ENTRY, forecaster: `0x${"2".repeat(40)}` }],
+  ]) {
+    const h = harness(options);
+    await h.send(call(args));
+    assert.equal(h.sent.length, 1);
+    assert.deepEqual(h.sent[0].params.arguments, args);
+  }
+});
+
+test("a bad draft releases the session slot; a recorded forecast spends it", async () => {
+  let valid = false;
+  const h = harness({
+    forecastLimit: 1,
+    draft: () => result({ ...equityDraft(), network: valid ? "mainnet" : "testnet" }),
+  });
+  await h.send(call(ENTRY));
+  assert.equal(h.out[0].result.isError, true);
+  valid = true;
+  await h.send(call(ENTRY, 2));
+  assert.equal(h.out[1].result.structuredContent.status, "recorded");
+  await h.send(call(ENTRY, 3));
+  assert.equal(h.out[2].result.isError, true);
+  assert.match(h.out[2].result.content[0].text, /session limit/);
+});
+
+test("a server refusal releases the session slot", async () => {
+  let refuse = true;
+  const h = harness({
+    forecastLimit: 1,
+    submit: () =>
+      refuse
+        ? { ...result({ status: "refused", code: "closed" }), isError: true }
+        : result({ status: "recorded", id: 1 }),
+  });
+  await h.send(call(ENTRY));
+  refuse = false;
+  await h.send(call(ENTRY, 2));
+  assert.equal(h.out[1].result.structuredContent.status, "recorded");
+});
+
+test("a structured refusal without isError releases the slot and is never called recorded", async () => {
+  let refuse = true;
+  const h = harness({
+    forecastLimit: 1,
+    submit: () =>
+      result(
+        refuse
+          ? { status: "refused", code: "closed", error: "Entries have closed." }
+          : { status: "recorded", id: 1 },
+      ),
+  });
+  await h.send(call(ENTRY));
+  assert.equal(h.out[0].result.structuredContent.status, "refused");
+  assert.equal(h.out[0].result.content.length, 1);
+  assert.doesNotMatch(JSON.stringify(h.out[0]), /Signed on this computer|becomes public/);
+  refuse = false;
+  await h.send(call(ENTRY, 2));
+  assert.equal(h.out[1].result.structuredContent.status, "recorded");
+});
+
+test("a structured draft refusal is returned unchanged without signing", async () => {
+  const refusal = { status: "refused", code: "closed", error: "Entries have closed." };
+  const h = harness({ draft: () => result(refusal) });
+  await h.send(call(ENTRY));
+  assert.equal(h.sent.length, 1);
+  assert.deepEqual(h.out[0].result.structuredContent, refusal);
+});
+
+test("invalid signing configuration refuses equity writes", async () => {
+  const h = harness({ forecastsOff: "Invalid key path." });
+  await h.send(call(ENTRY));
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.out[0].result.isError, true);
+});
+
+test("the local tool description replaces hosted draft instructions with its signing behavior", async () => {
+  const tool = {
+    name: "odds_equity_forecast",
+    description:
+      "Forecast one equity research contract. Give contractId and probabilityBps for a sign link. Entries close one hour before cutoff.",
+  };
+  const h = harness({ toolList: { tools: [tool] } });
+  await h.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const description = h.out[0].result.tools[0].description;
+  assert.match(description, /signs and submits on this computer/);
+  assert.match(description, /Enter forecasts only when the person asks/);
+  assert.match(description, /one hour before cutoff/);
+  assert.doesNotMatch(description, /probabilityBps for a sign link/);
+});
+
+test("equity confirmation decline never signs or submits", async () => {
+  const h = harness();
+  await h.send({
+    jsonrpc: "2.0",
+    id: 0,
+    method: "initialize",
+    params: { capabilities: { elicitation: { form: {} } } },
+  });
+  h.bridge.receive(JSON.stringify(call(ENTRY)));
+  while (!h.out.some((m) => m.method === "elicitation/create"))
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  const question = h.out.find((m) => m.method === "elicitation/create");
+  assert.match(question.params.message, /Terms hash/);
+  assert.match(question.params.message, /62%/);
+  h.bridge.receive(JSON.stringify({ jsonrpc: "2.0", id: question.id, result: { action: "decline" } }));
+  await h.bridge.idle();
+  assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 0);
+  assert.match(h.out.at(-1).result.content[0].text, /did not confirm/);
+});
+
+test("a draft that expires during confirmation is not signed", async () => {
+  let now = NOW;
+  const h = harness({ now: () => now });
+  await h.send({
+    jsonrpc: "2.0",
+    id: 0,
+    method: "initialize",
+    params: { capabilities: { elicitation: {} } },
+  });
+  h.bridge.receive(JSON.stringify(call(ENTRY)));
+  while (!h.out.some((m) => m.method === "elicitation/create"))
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  const question = h.out.find((m) => m.method === "elicitation/create");
+  now += 600_000;
+  h.bridge.receive(JSON.stringify({ jsonrpc: "2.0", id: question.id, result: { action: "accept" } }));
+  await h.bridge.idle();
+  assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 0);
+  assert.equal(h.out.at(-1).result.isError, true);
+});
