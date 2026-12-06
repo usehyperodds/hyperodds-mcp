@@ -1,7 +1,7 @@
 {
   "name": "@hyperodds/mcp",
-  "version": "0.2.9",
-  "description": "Stdio bridge to the hosted Hyperodds MCP server: Hyperliquid HIP-4 outcome market data for local MCP clients, and forecasts signed on your machine for Hyperodds' public record.",
+  "version": "0.2.10",
+  "description": "Hyperliquid HIP-4 market data, Lighter equity research and forecasts signed on your machine for Hyperodds' public record, through a local MCP bridge.",
   "keywords": [
     "mcp",
     "mcp-server",
@@ -10,6 +10,7 @@
     "hip-4",
     "outcome-markets",
     "prediction-markets",
+    "equity-research",
     "forecasting",
     "hyperodds"
   ],

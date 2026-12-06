@@ -5,6 +5,18 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-06
+
+### Changed
+
+- The README and extension manifest list all twenty-three hosted tools, including Lighter equity
+  snapshots, outcome research templates and theoretical hedges. Research templates are not listed
+  HIP-4 markets and cannot enter the forecast record.
+- Package and directory descriptions distinguish read-only market research from signed forecast
+  submissions. The agent guide links current setup, source and data-unit documentation.
+- Added the hosted endpoint's official MCP Registry manifest and checks that keep its version,
+  endpoint and capability descriptions aligned with the package.
+
 ## [0.2.9] - 2026-12-01
 
 ### Changed
