@@ -16,7 +16,7 @@ export async function connect(submit = false): Promise<Client> {
   const client = new Client({ name: "hyperodds-equity-example", version: "0.3.0" });
   const env = getDefaultEnvironment();
   for (const [key, value] of Object.entries(process.env))
-    if (key.startsWith("HYPERODDS_") && value !== undefined) env[key] = value;
+    if ((key.startsWith("HYPERODDS_") || key === "XDG_CONFIG_HOME") && value !== undefined) env[key] = value;
   const transport = submit
     ? new StdioClientTransport({
         command: process.execPath,

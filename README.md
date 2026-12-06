@@ -84,6 +84,11 @@ release each time your client starts the bridge.
 The package needs Node.js 22 or later. A client that connects to remote servers can skip it and
 use `https://api.usehyperodds.com/mcp` directly over Streamable HTTP.
 
+If an existing ChatGPT connection is missing equity tools, open its plugin settings and select
+**Refresh tools**, then start a new conversation. The saved catalog should include
+`odds_equity_outcomes`, `odds_equity_record` and `odds_lighter_snapshot`. Updating the npm package
+or MCP Registry entry does not refresh ChatGPT's saved catalog.
+
 ## What to ask
 
 - "Which HIP-4 markets show the biggest edge after fees right now?"

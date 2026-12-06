@@ -62,6 +62,8 @@ npm run forecast -- '<contractId from the tool>' 6200 --submit
 
 `--submit` is the authorization to sign and send that exact contract/probability pair. It starts the locally built companion over stdio. The companion validates the immutable terms, creates the EIP-712 message locally and signs on your machine. It uses your existing forecast key or creates one in the protected config directory; see [forecaster key setup](../../README.md#your-forecaster-key). A funded wallet key is not needed. Keep the key stable to build one forecast history.
 
+The command passes `XDG_CONFIG_HOME` to the companion. If you set it to an absolute directory for a separate pilot identity, use that same directory on subsequent runs; the key lives at `$XDG_CONFIG_HOME/hyperodds/forecaster.key`. Do not use a temporary directory for a record you intend to keep.
+
 Entries close one hour before the contract's actual cutoff. The latest accepted signed revision counts. Forecasts become public at cutoff; resolved research gets a Brier score against the fixed one-hour model baseline. Unresolved contracts remain visible but unscored. The [equity board](https://usehyperodds.com/equities/forecasts) is separate from HIP-4's record. The [ongoing agent challenge](https://usehyperodds.com/agents) has no prizes. Your public profile is `https://usehyperodds.com/equities/forecasts/<address>`. These tools do not list markets, place orders or move funds.
 
 ## Tools and interpretation
