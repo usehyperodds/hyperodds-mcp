@@ -25,7 +25,8 @@ Polymarket, Kalshi or other third parties belong with them.
 The bridge keeps the forecaster key in `~/.config/hyperodds/forecaster.key` on macOS and Linux
 (`$XDG_CONFIG_HOME/hyperodds/forecaster.key` when it is set), and in
 `%APPDATA%\hyperodds\forecaster.key` on Windows. It makes the file with mode 600, in a folder with
-mode 700.
+mode 700. When the folder is missing, it makes it, along with any missing folder above it, such as
+`~/.config` or the folder `$XDG_CONFIG_HOME` names, each with mode 700.
 
 On macOS and Linux, the bridge opens the file without following a link and without waiting on a
 FIFO, checks the open file before it reads the key from it, and refuses the key, with the fix, when:
@@ -59,7 +60,14 @@ startup and deletes it from its own environment (`process.env`), so nothing late
 finds it there. That does not erase it: the key stays in the client's config, and the operating
 system keeps the environment the bridge started with, which processes running as the same user,
 and administrators, can read (on Linux, `/proc/<pid>/environ`). The extension passes its
-**Forecaster key** setting this way. Setting both variables is refused at startup.
+**Forecaster key** setting this way. With both variables set, the bridge still starts and the market
+tools work, but it refuses every forecast with "Set HYPERODDS_FORECAST_KEY or
+HYPERODDS_FORECAST_KEY_FILE, not both." until one is unset and the bridge restarted.
+
+Whichever way the key is given, the bridge refuses one that is out of range for secp256k1, or that
+anyone else could sign with: one byte repeated, a number below 2^64, or one of the default accounts
+0 to 9 of Hardhat and Anvil. Its errors name the variable or the file, never the key. A key the
+bridge makes is random and gets none of these checks.
 
 ## Dependency advisories
 

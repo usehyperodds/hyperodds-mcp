@@ -17,9 +17,9 @@ import {
   equityTermsHash,
 } from "../dist/equity.js";
 import { ENTRY, equityDraft, NOW, TERMS } from "./equity-fixture.js";
-import { TEST_ADDRESS, TEST_KEY } from "./vectors.js";
+import { KEY, KEY_ADDRESS } from "./vectors.js";
 
-const address = TEST_ADDRESS.toLowerCase();
+const address = KEY_ADDRESS.toLowerCase();
 const vector = JSON.parse(readFileSync(new URL("./equity-vector.json", import.meta.url), "utf8"));
 const work = mkdtempSync(join(tmpdir(), "hyperodds-equity-test-"));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -72,7 +72,7 @@ function harness(options = {}) {
     write: (message) => out.push(message),
     log: () => {},
     userAgent: "test",
-    keys: { env: TEST_KEY, path, log: () => {} },
+    keys: { env: KEY, path, log: () => {} },
     now: () => NOW,
     ...options,
     fetch: async (_url, init) => {
@@ -96,19 +96,43 @@ function harness(options = {}) {
   return { bridge, sent, out, send, path };
 }
 
-test("equity arguments reject ambiguous side, misspelled forecaster and invalid probabilities", () => {
+test("equity arguments are refused one fault at a time, each with its own fix", () => {
   assert.deepEqual(checkEquityArguments(ENTRY), ENTRY);
-  for (const extra of [
-    { side: 1 },
-    { forercaster: address },
-    { signed: {} },
-    { probabilityBps: 0 },
-    { probabilityBps: 10000 },
-    { probabilityBps: 50.1 },
-    { forecaster: "bad" },
-    { contractId: "x".repeat(201) },
+  assert.deepEqual(checkEquityArguments({ ...ENTRY, forecaster: KEY_ADDRESS }), ENTRY);
+  const takes =
+    "odds_equity_forecast takes signed, or contractId and probabilityBps with an optional forecaster";
+  const bps = "probabilityBps runs from 1 to 9999 basis points, 0.01% to 99.99%.";
+  const whole = "probabilityBps takes a whole number of basis points, such as 6250 for 62.5%.";
+  const id = "contractId takes the id of a research contract from odds_equity_outcomes.";
+  for (const [args, message] of [
+    [{ ...ENTRY, side: 1 }, `${takes}, not side.`],
+    [{ ...ENTRY, forercaster: address }, `${takes}, not forercaster.`],
+    [{ ...ENTRY, signed: {} }, `${takes}, not both.`],
+    [{}, `${takes}; this call has neither.`],
+    [{ probabilityBps: 6200 }, id],
+    [{ ...ENTRY, contractId: 7 }, id],
+    [
+      { ...ENTRY, contractId: "x".repeat(201) },
+      "contractId is over 200 characters, longer than any research contract's id. Use an id from odds_equity_outcomes.",
+    ],
+    [
+      { contractId: ENTRY.contractId },
+      "probabilityBps is missing: give the probability of Yes in basis points, a whole number from 1 to 9999.",
+    ],
+    [{ ...ENTRY, probabilityBps: 62.5 }, whole],
+    [{ ...ENTRY, probabilityBps: "6200" }, whole],
+    [{ ...ENTRY, probabilityBps: 0 }, bps],
+    [{ ...ENTRY, probabilityBps: 10000 }, bps],
+    [
+      { ...ENTRY, forecaster: "bad" },
+      "forecaster takes a wallet address, 0x and 40 hex digits, for a sign link to that wallet. Leave it out to sign on this computer.",
+    ],
   ])
-    assert.throws(() => checkEquityArguments({ ...ENTRY, ...extra }), /takes only/);
+    assert.throws(
+      () => checkEquityArguments(args),
+      { code: "invalid_request", message },
+      JSON.stringify(args),
+    );
 });
 
 test("equity terms hash binds every settlement and anchor field", () => {
@@ -233,16 +257,42 @@ test("bridge fetches bound terms, signs locally and never sends the private key 
   assert.equal(recover(signed.message, signed.signature), address);
   assert.equal(h.out[0].result.structuredContent.status, "recorded");
   assert.match(h.out[0].result.content.at(-1).text, /Signed on this computer/);
-  assert.ok(!JSON.stringify(h.sent).includes(TEST_KEY));
+  assert.ok(!JSON.stringify(h.sent).includes(KEY));
   assert.ok(!JSON.stringify(h.sent).includes("private-test-claim"));
 });
 
-test("malformed arguments are refused before a key is created", async () => {
+test("malformed arguments are refused before a key is created, and never sent for a sign link", async () => {
   const h = harness({ keys: { path: join(work, "unused", "hyperodds", "forecaster.key"), log: () => {} } });
-  await h.send(call({ ...ENTRY, side: 1 }));
+  const shapes = [{ ...ENTRY, side: 1 }, {}, { ...ENTRY, signed: { type: "EquityForecast" } }, undefined];
+  for (const [i, args] of shapes.entries()) await h.send(call(args, i + 1));
   assert.equal(h.sent.length, 0);
-  assert.equal(h.out[0].result.isError, true);
+  assert.deepEqual(
+    h.out.map((m) => m.result.isError),
+    shapes.map(() => true),
+  );
   assert.ok(!existsSync(join(work, "unused")));
+  // Forecasts signed elsewhere still go on as they are.
+  await h.send(call({ signed: { type: "EquityForecast" } }, 9));
+  assert.equal(h.sent.length, 1);
+});
+
+test("the call that makes the forecaster key says where it went and to back it up", async () => {
+  const home = join(work, "home");
+  const path = join(home, "made", "hyperodds", "forecaster.key");
+  const h = harness({
+    keys: { path, log: () => {} },
+    home,
+    draft: ({ params }) => result(equityDraft(params.arguments, params.arguments.forecaster)),
+  });
+  await h.send(call(ENTRY));
+  const forecaster = h.sent[0].params.arguments.forecaster;
+  assert.equal(h.out[0].result.structuredContent.status, "recorded");
+  assert.equal(
+    h.out[0].result.content.at(-1).text,
+    `Made forecaster ${forecaster} and saved its key to ~/made/hyperodds/forecaster.key. Back up that file: whoever holds it can forecast under this address, and without it no one can add to its record.`,
+  );
+  await h.send(call(ENTRY, 2));
+  assert.doesNotMatch(JSON.stringify(h.out[1]), /Made forecaster/);
 });
 
 test("disabled signing and another forecaster pass through for an unsigned draft", async () => {
@@ -350,8 +400,11 @@ test("equity confirmation decline never signs or submits", async () => {
   while (!h.out.some((m) => m.method === "elicitation/create"))
     await new Promise((resolve) => setTimeout(resolve, 1));
   const question = h.out.find((m) => m.method === "elicitation/create");
+  assert.equal(
+    question.params.message.split("\n")[1],
+    '"Equity research: NVDA above $150 at 16:00 New York time on Mon 7 Dec 2026 (21:00 UTC)", Yes: 62%.',
+  );
   assert.match(question.params.message, /Terms hash/);
-  assert.match(question.params.message, /62%/);
   h.bridge.receive(JSON.stringify({ jsonrpc: "2.0", id: question.id, result: { action: "decline" } }));
   await h.bridge.idle();
   assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 0);

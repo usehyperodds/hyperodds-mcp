@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { equityQuestion, equityTermsHash } from "../../dist/equity.js";
 import { equityDraft, TERMS } from "../../test/equity-fixture.js";
-import { TEST_KEY } from "../../test/vectors.js";
+import { KEY } from "../../test/vectors.js";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "hyperodds-example-test-"));
@@ -93,7 +93,7 @@ function run(script, args = [], env = {}) {
       env: {
         ...process.env,
         HYPERODDS_MCP_URL: url,
-        HYPERODDS_FORECAST_KEY: TEST_KEY,
+        HYPERODDS_FORECAST_KEY: KEY,
         HYPERODDS_FORECAST_KEY_FILE: "",
         XDG_CONFIG_HOME: join(work, "config"),
         ...env,
@@ -139,7 +139,7 @@ test("--submit starts the local bridge and sends only a signed forecast after it
   assert.ok(calls[0].args.forecaster);
   assert.equal(calls[1].args.signed.type, "EquityForecast");
   assert.ok(calls[1].args.signed.signature);
-  assert.ok(!JSON.stringify(calls).includes(TEST_KEY));
+  assert.ok(!JSON.stringify(calls).includes(KEY));
 });
 
 test("--submit reuses the forecaster key in the selected config directory", async () => {

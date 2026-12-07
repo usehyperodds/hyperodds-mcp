@@ -208,8 +208,17 @@ export function standIn({
   }
 
   function submit({ type, message, signature }) {
+    const malformed = "signed takes a Forecast or ForecastBatch, its message and its signature.";
+    if (!(type in TYPES) || typeof message?.forecaster !== "string" || !/^0x[0-9a-f]{130}$/i.test(signature))
+      return refusal("invalid_request", malformed);
     const forecaster = message.forecaster.toLowerCase();
-    if (!lowS(signature) || recover(type, message, signature) !== forecaster)
+    let signer;
+    try {
+      signer = recover(type, message, signature);
+    } catch {
+      return refusal("invalid_request", malformed);
+    }
+    if (!lowS(signature) || signer !== forecaster)
       return refusal("bad_signature", "The signature does not match the forecaster.");
     const nowS = Math.floor(now() / 1000);
     if (message.time < nowS - 600 || message.time > nowS + 120)

@@ -130,6 +130,7 @@ describe("Claude Desktop extension", () => {
         "dist/equity.js",
         "dist/forecast.js",
         "dist/key.js",
+        "dist/lines.js",
         "dist/proxy.js",
         "dist/times.js",
         "icon-dark.png",

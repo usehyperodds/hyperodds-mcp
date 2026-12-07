@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { numberToBytesBE } from "@noble/curves/utils.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { EntryError, DOMAIN as FORECAST_DOMAIN } from "./forecast.js";
+import { EntryError, DOMAIN as FORECAST_DOMAIN, isAddress, NOT_ADDRESS } from "./forecast.js";
 
 export interface EquityEntry {
   contractId: string;
@@ -138,33 +138,69 @@ export function equityTermsHash(record: EquityTerms): string {
   return `0x${createHash("sha256").update(JSON.stringify(terms)).digest("hex")}`;
 }
 
-export function equityQuestion(record: EquityTerms): string {
+/** The question the forecast signs. `at` writes its cutoff; the signed text has it in ISO form. */
+export function equityQuestion(record: EquityTerms, at = (ms: number) => new Date(ms).toISOString()): string {
   const c = record.contract;
   const condition =
     c.kind === "range"
       ? `from $${c.lo} to below $${c.hi}`
       : `${c.inclusive ? `at or ${c.kind}` : c.kind} $${c.strike}`;
-  return `Equity research: ${c.symbol} ${condition} at ${new Date(c.settleAt).toISOString()}`;
+  return `Equity research: ${c.symbol} ${condition} at ${at(c.settleAt)}`;
 }
 
+/** A time as a person checks it against the market: New York's, where the terms settle, and UTC's. */
+export function newYorkTime(ms: number): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(ms)
+      .map((p) => [p.type, p.value]),
+  );
+  const { weekday, day, month, year, hour, minute } = parts;
+  const utc = new Date(ms).toISOString().slice(11, 16);
+  return `${hour}:${minute} New York time on ${weekday} ${day} ${month} ${year} (${utc} UTC)`;
+}
+
+/** What odds_equity_forecast takes. */
+const EQUITY_ARGS: ReadonlySet<string> = new Set(["signed", "contractId", "probabilityBps", "forecaster"]);
+
+function refuse(message: string): never {
+  throw new EntryError("invalid_request", message);
+}
+
+/** The forecast asked for, if it can be signed; else the first thing wrong with it, refused. */
 export function checkEquityArguments(args: Record<string, unknown>): EquityEntry {
-  const allowed = new Set(["contractId", "probabilityBps", "forecaster"]);
-  if (
-    Object.keys(args).some((key) => !allowed.has(key)) ||
-    typeof args.contractId !== "string" ||
-    args.contractId.length < 1 ||
-    args.contractId.length > 200 ||
-    !Number.isInteger(args.probabilityBps) ||
-    Number(args.probabilityBps) < 1 ||
-    Number(args.probabilityBps) > 9999 ||
-    (args.forecaster !== undefined &&
-      (typeof args.forecaster !== "string" || !/^0x[0-9a-f]{40}$/i.test(args.forecaster)))
-  )
-    throw new EntryError(
-      "invalid_request",
-      "An equity forecast takes only contractId, probabilityBps (a whole number from 1 to 9999), and an optional forecaster address.",
+  const takes =
+    "odds_equity_forecast takes signed, or contractId and probabilityBps with an optional forecaster";
+  const unknown = Object.keys(args).filter((k) => !EQUITY_ARGS.has(k));
+  if (unknown.length > 0) refuse(`${takes}, not ${unknown.join(", ")}.`);
+  const { signed, contractId, probabilityBps, forecaster } = args;
+  if (signed !== undefined) refuse(`${takes}, not both.`);
+  if (contractId === undefined && probabilityBps === undefined) refuse(`${takes}; this call has neither.`);
+  if (typeof contractId !== "string" || contractId === "")
+    refuse("contractId takes the id of a research contract from odds_equity_outcomes.");
+  if (contractId.length > 200)
+    refuse(
+      "contractId is over 200 characters, longer than any research contract's id. Use an id from odds_equity_outcomes.",
     );
-  return { contractId: args.contractId, probabilityBps: Number(args.probabilityBps) };
+  if (probabilityBps === undefined)
+    refuse(
+      "probabilityBps is missing: give the probability of Yes in basis points, a whole number from 1 to 9999.",
+    );
+  if (!Number.isInteger(probabilityBps))
+    refuse("probabilityBps takes a whole number of basis points, such as 6250 for 62.5%.");
+  const bps = Number(probabilityBps);
+  if (bps < 1 || bps > 9999) refuse("probabilityBps runs from 1 to 9999 basis points, 0.01% to 99.99%.");
+  if (forecaster !== undefined && !isAddress(forecaster)) refuse(NOT_ADDRESS);
+  return { contractId, probabilityBps: bps };
 }
 
 /** The research terms this version signs. Hyperodds can add symbols, rules and models later. */

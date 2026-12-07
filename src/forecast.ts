@@ -163,7 +163,12 @@ const ENTRY_KEYS: ReadonlySet<string> = new Set(["outcome", "probabilityBps"]);
  * side than it meant.
  */
 export function checkEntries(entries: unknown): Entry[] {
-  if (!Array.isArray(entries) || !entries.every(isEntry))
+  if (!Array.isArray(entries))
+    throw new EntryError(
+      "invalid_request",
+      "forecasts is a list of 1 to 50 forecasts, each an outcome id and a probabilityBps.",
+    );
+  if (!entries.every(isEntry))
     throw new EntryError(
       "invalid_request",
       "Each forecast takes an outcome id and a probabilityBps, a whole number from 1 to 9999.",
@@ -188,17 +193,27 @@ export function checkEntries(entries: unknown): Entry[] {
 /** What odds_forecast takes. */
 const FORECAST_ARGS: ReadonlySet<string> = new Set(["signed", "forecasts", "forecaster"]);
 
+export const isAddress = (v: unknown): v is string => typeof v === "string" && /^0x[0-9a-f]{40}$/i.test(v);
+
+/** Both forecast tools take a forecaster only to send a sign link to that wallet. */
+export const NOT_ADDRESS =
+  "forecaster takes a wallet address, 0x and 40 hex digits, for a sign link to that wallet. Leave it out to sign on this computer.";
+
 /**
- * Arguments odds_forecast doesn't take, refused as the server refuses them, before any key is read
- * or made: a misspelt forecaster would otherwise sign here what was meant for another wallet.
+ * Arguments odds_forecast can't take, refused before any key is read or made. Sent on, they would
+ * come back as a sign link, or with a misspelt forecaster, be signed here when they were meant for
+ * another wallet.
  */
 export function checkArguments(args: Record<string, unknown>): void {
+  const takes = "odds_forecast takes signed, or forecasts with an optional forecaster";
   const unknown = Object.keys(args).filter((k) => !FORECAST_ARGS.has(k));
-  if (unknown.length > 0)
-    throw new EntryError(
-      "invalid_request",
-      `odds_forecast takes signed, or forecasts with an optional forecaster, not ${unknown.join(", ")}.`,
-    );
+  if (unknown.length > 0) throw new EntryError("invalid_request", `${takes}, not ${unknown.join(", ")}.`);
+  if (args.signed !== undefined && args.forecasts !== undefined)
+    throw new EntryError("invalid_request", `${takes}, not both.`);
+  if (args.signed === undefined && args.forecasts === undefined)
+    throw new EntryError("invalid_request", `${takes}; this call has neither.`);
+  if (args.forecaster !== undefined && !isAddress(args.forecaster))
+    throw new EntryError("invalid_request", NOT_ADDRESS);
 }
 
 /**

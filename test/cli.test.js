@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { serve, standIn } from "./stand-in.js";
+import { KEY, KEY_ADDRESS } from "./vectors.js";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -180,7 +181,7 @@ describe("hyperodds-mcp", () => {
     assert.deepEqual(JSON.parse(answer).result.echo, call.params);
   });
 
-  test("drops a line over 1 MB, says so, and goes on with the next", async () => {
+  test("drops a line over 1 MB, answers the request on it by its id, and goes on with the next", async () => {
     const proc = spawn(process.execPath, [cli], { env: { ...process.env, HYPERODDS_MCP_URL: url } });
     let stdout = "";
     let stderr = "";
@@ -190,18 +191,25 @@ describe("hyperodds-mcp", () => {
     const answered = new Promise((done) =>
       proc.stdout.on("data", (d) => {
         stdout += d;
-        if (stdout.split("\n").filter(Boolean).length === 4) done();
+        if (stdout.split("\n").filter(Boolean).length === 9) done();
       }),
     );
-    const long = JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { q: "x".repeat(1_000_000) },
-    });
-    // In pieces, then whole in one write, then a line just under the limit.
+    const q = "x".repeat(1_000_000);
+    const long = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { q } });
+    // In pieces, then whole in one write.
     for (let i = 0; i < long.length; i += 65_536) proc.stdin.write(long.slice(i, i + 65_536));
     proc.stdin.write(`\n${long}\n`);
+    // The order the MCP SDK writes, with the id last.
+    proc.stdin.write(
+      `${JSON.stringify({ method: "tools/call", params: { q }, jsonrpc: "2.0", id: "sdk-7" })}\n`,
+    );
+    // Not JSON, a notification, a string with a bad escape, and one left open: no id to answer.
+    proc.stdin.write(`${"y".repeat(1_100_000)}\n`);
+    proc.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { q } })}\n`,
+    );
+    proc.stdin.write(`${long.replace('"q":"x', '"q":"\\qx')}\n`);
+    proc.stdin.write(`${long.slice(0, -2)}\n`);
     const fits = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { q: "" } });
     proc.stdin.write(`${fits.replace('"q":""', `"q":"${"z".repeat(1_000_000 - fits.length)}"`)}\n`);
     proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" })}\n`);
@@ -212,21 +220,41 @@ describe("hyperodds-mcp", () => {
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l));
-    const refusal = {
+    const refusal = (id) => ({
       jsonrpc: "2.0",
-      id: null,
+      id,
       error: { code: -32600, message: "Invalid request: a message is over 1 MB, the most the bridge takes." },
-    };
-    assert.deepEqual(lines.slice(0, 2), [refusal, refusal]);
+    });
+    assert.deepEqual(lines.slice(0, 7), [1, 1, "sdk-7", null, null, null, null].map(refusal));
     assert.deepEqual(
       lines
-        .slice(2)
+        .slice(7)
         .map((l) => l.id)
         .sort(),
       [2, 3],
     );
-    assert.equal(stderr.split("\n").filter(Boolean).length, 2);
+    assert.equal(stderr.split("\n").filter(Boolean).length, 7);
     assert.match(stderr, /^hyperodds-mcp: The client sent a line over 1 MB; the bridge dropped it\.\n/);
+  });
+
+  test("takes a last line that ends without a newline", async () => {
+    const env = { HYPERODDS_MCP_URL: url };
+    const garbled = await run("not json", env);
+    assert.equal(garbled.code, 0);
+    assert.deepEqual(garbled.lines.map(JSON.parse), [
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Parse error: each line must be one JSON-RPC message." },
+      },
+    ]);
+    const long = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "ping",
+      params: { q: "x".repeat(1_000_000) },
+    });
+    assert.equal(JSON.parse((await run(long, env)).lines[0]).id, 4);
   });
 
   test("exits quietly when the client stops reading", async () => {
@@ -244,7 +272,10 @@ describe("hyperodds-mcp", () => {
 
   test("prints its version and usage, and refuses a bad argument or server", async () => {
     assert.deepEqual((await run("", {}, ["--version"])).lines, [version]);
-    assert.match((await run("", {}, ["--help"])).lines.join("\n"), /HYPERODDS_MCP_URL/);
+    const help = (await run("", {}, ["--help"])).lines.join("\n");
+    assert.match(help, /HYPERODDS_MCP_URL/);
+    assert.ok(help.startsWith(`hyperodds-mcp ${version}\n`));
+    assert.ok(help.includes(`npx -y @hyperodds/mcp@${version}\n`));
     const unknown = await run("", {}, ["foo"]);
     assert.equal(unknown.code, 2);
     assert.equal(unknown.stderr, "hyperodds-mcp: Unknown argument foo. Run with --help for usage.\n");
@@ -255,14 +286,19 @@ describe("hyperodds-mcp", () => {
     assert.equal((await run("", { HYPERODDS_MCP_URL: "https://exa mple.com" })).code, 2);
     assert.equal((await run("", { HYPERODDS_MCP_URL: url.replace("http:", "HTTP:") })).code, 0);
     // A wrong forecast setting turns forecasts off and leaves the bridge running.
-    const signing = await run("", { HYPERODDS_FORECAST_SIGNING: "maybe" });
-    assert.equal(signing.code, 0);
-    assert.equal(
-      signing.stderr,
-      "hyperodds-mcp: HYPERODDS_FORECAST_SIGNING must be on or off. The bridge refuses forecasts until that is fixed; the market tools work as usual.\n",
-    );
-    for (const value of ["on", "OFF", "true", "false"])
-      assert.equal((await run("", { HYPERODDS_FORECAST_SIGNING: value })).code, 0, value);
+    for (const value of ["maybe", "1", "0", "yes", "no"]) {
+      const signing = await run("", { HYPERODDS_FORECAST_SIGNING: value });
+      assert.equal(signing.code, 0, value);
+      assert.equal(
+        signing.stderr,
+        "hyperodds-mcp: HYPERODDS_FORECAST_SIGNING must be on or true, off or false, in any case, or empty for on. The bridge refuses forecasts until that is fixed; the market tools work as usual.\n",
+        value,
+      );
+    }
+    for (const value of ["on", "OFF", "true", "False", " off ", ""]) {
+      const r = await run("", { HYPERODDS_FORECAST_SIGNING: value });
+      assert.deepEqual([r.code, r.stderr], [0, ""], value);
+    }
     for (const value of ["0", "-1", "2.5", "ten", "1000000"]) {
       const r = await run("", { HYPERODDS_FORECAST_LIMIT: value });
       assert.equal(r.code, 0, value);
@@ -292,8 +328,10 @@ describe("hyperodds-mcp", () => {
       const { url, close } = await serve(server);
       t.after(close);
       const home = mkdtempSync(join(config, "signing-"));
+      // The config folder is missing, as on a first run.
+      const xdg = join(home, "config");
       const r = await session(
-        { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: home },
+        { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: xdg, HOME: home },
         [forecast(1, { forecasts })],
         1,
       );
@@ -301,11 +339,17 @@ describe("hyperodds-mcp", () => {
       const { structuredContent, content } = r.answers[1].result;
       assert.equal(structuredContent.status, "recorded");
       assert.match(content[1].text, /^Signed on this computer by forecaster 0x[0-9a-f]{40}\./);
-      const key = readFileSync(join(home, "hyperodds", "forecaster.key"), "utf8").trim();
-      assert.equal(
-        r.stderr,
-        `hyperodds-mcp: Made forecaster ${structuredContent.forecaster} and saved its key to ${join(home, "hyperodds", "forecaster.key")}. Back up that file to keep it.\n`,
-      );
+      const path = join(xdg, "hyperodds", "forecaster.key");
+      const key = readFileSync(path, "utf8").trim();
+      const made = (where) =>
+        `Made forecaster ${structuredContent.forecaster} and saved its key to ${where}. Back up that file: whoever holds it can forecast under this address, and without it no one can add to its record.`;
+      assert.equal(r.stderr, `hyperodds-mcp: ${made(path)}\n`);
+      assert.equal(content[2].text, made("~/config/hyperodds/forecaster.key"));
+      if (process.platform !== "win32") {
+        assert.equal(statSync(xdg).mode & 0o777, 0o700);
+        assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
+        assert.equal(statSync(path).mode & 0o777, 0o600);
+      }
       assert.ok(!JSON.stringify(r).includes(key.slice(2)));
       assert.equal(server.recorded.length, 2);
     });
@@ -339,16 +383,13 @@ describe("hyperodds-mcp", () => {
       t.after(close);
       const home = mkdtempSync(join(config, "keyfile-"));
       const file = join(home, "mine.key");
-      writeFileSync(file, `0x${"0".repeat(63)}1\n`, { mode: 0o600 });
+      writeFileSync(file, `${KEY}\n`, { mode: 0o600 });
       const r = await session(
         { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: home, HYPERODDS_FORECAST_KEY_FILE: file },
         [forecast(1, { forecasts })],
         1,
       );
-      assert.equal(
-        r.answers[1].result.structuredContent.forecaster,
-        "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
-      );
+      assert.equal(r.answers[1].result.structuredContent.forecaster, KEY_ADDRESS.toLowerCase());
       assert.equal(existsSync(join(home, "hyperodds", "forecaster.key")), false);
       assert.equal(r.stderr, "");
 
@@ -372,11 +413,11 @@ describe("hyperodds-mcp", () => {
       assert.equal(server.recorded.length, 2);
       const both = await run("", {
         HYPERODDS_FORECAST_KEY_FILE: file,
-        HYPERODDS_FORECAST_KEY: `0x${"0".repeat(63)}1`,
+        HYPERODDS_FORECAST_KEY: KEY,
       });
       assert.equal(both.code, 0);
       assert.match(both.stderr, /Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both\./);
-      assert.ok(!both.stderr.includes("0".repeat(63)));
+      assert.ok(!both.stderr.includes(KEY.slice(2)));
     });
 
     test("stop at HYPERODDS_FORECAST_LIMIT in a session", async (t) => {

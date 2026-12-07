@@ -130,10 +130,17 @@ describe("the message built for this computer's key", () => {
   });
 
   test("odds_forecast's arguments are signed, forecasts and forecaster, and no other", () => {
-    assert.doesNotThrow(() => checkArguments({ forecasts: [], forecaster: "0x" }));
-    assert.throws(() => checkArguments({ forecasts: [], forecastr: "0x" }), {
+    const forecaster = "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf";
+    assert.doesNotThrow(() => checkArguments({ forecasts: [], forecaster }));
+    assert.doesNotThrow(() => checkArguments({ signed: {} }));
+    assert.throws(() => checkArguments({ forecasts: [], forecastr: forecaster }), {
       code: "invalid_request",
       message: "odds_forecast takes signed, or forecasts with an optional forecaster, not forecastr.",
+    });
+    assert.throws(() => checkArguments({ forecasts: [], forecaster: "0x" }), {
+      code: "invalid_request",
+      message:
+        "forecaster takes a wallet address, 0x and 40 hex digits, for a sign link to that wallet. Leave it out to sign on this computer.",
     });
   });
 });

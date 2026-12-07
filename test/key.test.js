@@ -17,11 +17,12 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { digest } from "../dist/forecast.js";
-import { keyPath, openKey, takeKey } from "../dist/key.js";
-import { TEST_KEY, vectors } from "./vectors.js";
+import { keyPath, openKey, signer, takeKey } from "../dist/key.js";
+import { KEY, KEY_ADDRESS, TEST_ADDRESS, TEST_KEY, vectors } from "./vectors.js";
 
-const TEST_ADDRESS = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+const ADDRESS = KEY_ADDRESS.toLowerCase();
 const work = mkdtempSync(join(tmpdir(), "hyperodds-mcp-key-test-"));
 after(() => rmSync(work, { recursive: true, force: true }));
 let dirs = 0;
@@ -31,9 +32,9 @@ describe("forecaster key", () => {
   const quiet = { log: () => {} };
 
   test("signs the spec's test vectors exactly", () => {
-    const signer = openKey({ env: TEST_KEY, path: freshPath(), log: assert.fail }, true);
-    assert.equal(signer.address, TEST_ADDRESS);
-    for (const v of vectors) assert.equal(signer.sign(digest(v)), v.signature, v.type);
+    const spec = signer(hexToBytes(TEST_KEY.slice(2)));
+    assert.equal(spec.address, TEST_ADDRESS.toLowerCase());
+    for (const v of vectors) assert.equal(spec.sign(digest(v)), v.signature, v.type);
   });
 
   test("signs with a low s and v of 27 or 28, as the server requires", () => {
@@ -60,25 +61,37 @@ describe("forecaster key", () => {
       assert.equal(statSync(path).mode & 0o777, 0o600);
       assert.equal(statSync(join(path, "..")).mode & 0o777, 0o700);
     }
-    assert.equal(openKey({ path, ...quiet }, true).address, made.address);
+    const again = openKey({ path, ...quiet }, true);
+    assert.equal(again.address, made.address);
     assert.equal(logs.length, 1);
-    assert.match(logs[0], new RegExp(`^Made forecaster ${made.address} and saved its key to `));
+    assert.equal(
+      logs[0],
+      `Made forecaster ${made.address} and saved its key to ${path}. Back up that file: whoever holds it can forecast under this address, and without it no one can add to its record.`,
+    );
     assert.ok(!logs[0].includes(text.trim().slice(2)));
+    // Only the call that made it says so.
+    assert.equal(made.made, logs[0]);
+    assert.equal(again.made, undefined);
   });
 
   test("comes from HYPERODDS_FORECAST_KEY when it is set, and then no file is made", () => {
     const path = freshPath();
-    for (const env of [TEST_KEY, TEST_KEY.slice(2), ` ${TEST_KEY.toUpperCase().replace("0X", "0x")}\n`])
-      assert.equal(openKey({ env, path, log: assert.fail }, true).address, TEST_ADDRESS);
+    for (const env of [KEY, KEY.slice(2), ` ${KEY.toUpperCase().replace("0X", "0x")}\n`])
+      assert.equal(openKey({ env, path, log: assert.fail }, true).address, ADDRESS);
     assert.throws(() => statSync(path), { code: "ENOENT" });
   });
 
+  const restart = " Fix it in your MCP client's settings for this server, then restart the bridge.";
+
   test("that is not a key is refused without repeating what was found", () => {
     const secret = "correct horse battery staple";
-    for (const env of [secret, "0x00", `0x${"0".repeat(64)}`, `0x${"f".repeat(64)}`]) {
+    for (const env of [secret, "0x00", `0x${"0".repeat(63)}g`, `0x${"1".repeat(66)}`]) {
       assert.throws(
         () => openKey({ env, path: freshPath(), ...quiet }, true),
-        (e) => /^HYPERODDS_FORECAST_KEY is not a private key/.test(e.message) && !e.message.includes(env),
+        (e) =>
+          e.message ===
+            `HYPERODDS_FORECAST_KEY is not a private key: it takes 64 hex digits, with or without 0x.${restart}` &&
+          !e.message.includes(env),
       );
     }
     const path = freshPath();
@@ -89,6 +102,61 @@ describe("forecaster key", () => {
       (e) => e.message.includes("does not hold a forecaster key") && !e.message.includes(secret),
     );
     assert.equal(readFileSync(path, "utf8"), secret);
+  });
+
+  test("out of range for secp256k1 is refused as that, not as the wrong number of digits", () => {
+    const order = "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141";
+    const range =
+      "is out of range for a private key: read as a number, a key is above zero and below the order of the secp256k1 curve.";
+    for (const env of [`0x${"0".repeat(64)}`, order, `0x${"f".repeat(64)}`])
+      assert.throws(() => openKey({ env, path: freshPath(), ...quiet }, true), {
+        message: `HYPERODDS_FORECAST_KEY ${range}${restart}`,
+      });
+    const file = join(work, `range-${++dirs}.key`);
+    writeFileSync(file, order, { mode: 0o600 });
+    assert.throws(() => openKey({ file, path: freshPath(), ...quiet }, true), {
+      message: `${file} holds a number out of range for a private key, so the bridge won't sign with it. Read as a number, a key is above zero and below the order of the secp256k1 curve.`,
+    });
+  });
+
+  test("that anyone could sign with is refused, from the variable or a file, and never repeated", () => {
+    const known = [
+      `0x${"11".repeat(32)}`,
+      `0x${"5a".repeat(32)}`,
+      TEST_KEY,
+      `0x${"0".repeat(48)}${"f".repeat(16)}`,
+      // Hardhat's and Anvil's accounts 0 and 9.
+      "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+      "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6",
+    ];
+    const publicly =
+      "a publicly known key, such as a test account's, so anyone could forecast under its address";
+    for (const env of known)
+      assert.throws(
+        () => openKey({ env, path: freshPath(), ...quiet }, true),
+        (e) =>
+          e.message ===
+            `HYPERODDS_FORECAST_KEY is ${publicly}. Use a key of your own, or unset the variable to use the key the bridge makes.${restart}` &&
+          !e.message.includes(env.slice(2)),
+      );
+    // 2^64, just past the numbers small enough to guess, is a key like any other.
+    assert.match(
+      openKey({ env: `0x${"0".repeat(47)}1${"0".repeat(16)}`, path: freshPath(), ...quiet }, true).address,
+      /^0x[0-9a-f]{40}$/,
+    );
+
+    const file = join(work, `known-${++dirs}.key`);
+    writeFileSync(file, `${known[0]}\n`, { mode: 0o600 });
+    assert.throws(() => openKey({ file, path: freshPath(), ...quiet }, true), {
+      message: `${file} holds ${publicly}, and the bridge won't sign with it. Put a key of your own in it.`,
+    });
+    const path = freshPath();
+    openKey({ path, ...quiet }, true);
+    writeFileSync(path, `${known.at(-1)}\n`);
+    for (const create of [false, true])
+      assert.throws(() => openKey({ path, log: assert.fail }, create), {
+        message: `${path} holds ${publicly}, and the bridge won't sign with it. Move it aside to make a new one on the next forecast.`,
+      });
   });
 
   test("that other users of the computer can read or change is refused, before it is read", {
@@ -127,7 +195,7 @@ describe("forecaster key", () => {
         message: /forecaster\.key is not a file, so the bridge won't use it\./,
       });
     rmSync(path);
-    writeFileSync(path, `${TEST_KEY}\n${" ".repeat(2000)}`, { mode: 0o600 });
+    writeFileSync(path, `${KEY}\n${" ".repeat(2000)}`, { mode: 0o600 });
     assert.throws(() => openKey({ path, log: assert.fail }, false), {
       message: /does not hold a forecaster key/,
     });
@@ -205,14 +273,14 @@ console.log(openKey({ path, log: () => {} }, true).address);`;
     const path = freshPath();
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const elsewhere = join(work, `wallet-${dirs}.txt`);
-    writeFileSync(elsewhere, `${TEST_KEY}\n`, { mode: 0o600 });
+    writeFileSync(elsewhere, `${KEY}\n`, { mode: 0o600 });
     symlinkSync(elsewhere, path);
     for (const create of [false, true])
       assert.throws(
         () => openKey({ path, log: assert.fail }, create),
         (e) => {
           assert.match(e.message, link);
-          assert.ok(!e.message.includes(TEST_KEY.slice(2)));
+          assert.ok(!e.message.includes(KEY.slice(2)));
           return true;
         },
       );
@@ -240,11 +308,11 @@ console.log(openKey({ path, log: () => {} }, true).address);`;
       assert.throws(() => openKey({ path, log: assert.fail }, create), { message: link });
     assert.deepEqual(readdirSync(elsewhere), []);
 
-    writeFileSync(join(elsewhere, "forecaster.key"), `${TEST_KEY}\n`, { mode: 0o600 });
+    writeFileSync(join(elsewhere, "forecaster.key"), `${KEY}\n`, { mode: 0o600 });
     for (const create of [false, true])
       assert.throws(
         () => openKey({ path, log: assert.fail }, create),
-        (e) => link.test(e.message) && !e.message.includes(TEST_KEY.slice(2)),
+        (e) => link.test(e.message) && !e.message.includes(KEY.slice(2)),
       );
     assert.deepEqual(readdirSync(elsewhere), ["forecaster.key"]);
 
@@ -272,11 +340,11 @@ console.log(openKey({ path, log: () => {} }, true).address);`;
     assert.deepEqual(readdirSync(elsewhere), []);
 
     mkdirSync(join(elsewhere, "hyperodds"), { mode: 0o700 });
-    writeFileSync(join(elsewhere, "hyperodds", "forecaster.key"), `${TEST_KEY}\n`, { mode: 0o600 });
+    writeFileSync(join(elsewhere, "hyperodds", "forecaster.key"), `${KEY}\n`, { mode: 0o600 });
     for (const create of [false, true])
       assert.throws(
         () => openKey({ path, log: assert.fail }, create),
-        (e) => link.test(e.message) && !e.message.includes(TEST_KEY.slice(2)),
+        (e) => link.test(e.message) && !e.message.includes(KEY.slice(2)),
       );
 
     rmSync(base);
@@ -392,8 +460,8 @@ try {
     assert.equal(existsSync(file), false);
 
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `${TEST_KEY}\n`, { mode: 0o600 });
-    assert.equal(openKey(source, true).address, TEST_ADDRESS);
+    writeFileSync(file, `${KEY}\n`, { mode: 0o600 });
+    assert.equal(openKey(source, true).address, ADDRESS);
     assert.equal(existsSync(path), false);
 
     chmodSync(file, 0o640);
@@ -413,12 +481,12 @@ try {
         /mine\.key does not hold a forecaster key\. A key file holds 64 hex digits, with or without 0x\.$/,
     });
     // The environment wins over the file.
-    assert.equal(openKey({ ...source, env: TEST_KEY }, false).address, TEST_ADDRESS);
+    assert.equal(openKey({ ...source, env: KEY }, false).address, ADDRESS);
   });
 
   test("from HYPERODDS_FORECAST_KEY is read once and leaves the environment", () => {
-    const env = { HYPERODDS_FORECAST_KEY: TEST_KEY, PATH: "/bin" };
-    assert.equal(takeKey(env), TEST_KEY);
+    const env = { HYPERODDS_FORECAST_KEY: KEY, PATH: "/bin" };
+    assert.equal(takeKey(env), KEY);
     assert.deepEqual(env, { PATH: "/bin" });
     assert.equal(takeKey(env), undefined);
   });

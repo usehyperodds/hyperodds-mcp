@@ -1,6 +1,10 @@
 // The test vectors in the forecast record's spec, under "EIP-712" (message version 2, mainnet).
 export const TEST_KEY = `0x${"0".repeat(63)}1`;
 export const TEST_ADDRESS = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf";
+// The spec's key is 1, which the bridge refuses as publicly known; its own tests sign with this,
+// keccak256("hyperodds-mcp bridge test key").
+export const KEY = "0x05c0355c6e08fe316af89699642fe4ad9ccd0e756e65d5f307df6d7441f79029";
+export const KEY_ADDRESS = "0x3eB95b613d135d4849a0a238fA2d869aDe351528";
 export const BTC = { outcome: 42400, market: "BTC above 55,765 on Nov 22 at 06:00 UTC", side: "Yes" };
 export const ETH = { outcome: 42501, market: "ETH above 3,000 on Nov 22 at 06:00 UTC", side: "Yes" };
 export const vectors = [

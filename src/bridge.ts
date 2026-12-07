@@ -9,7 +9,15 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { checkEquityArguments, type EquityEntry, equityDigest, equityMessage } from "./equity.js";
+import {
+  checkEquityArguments,
+  type EquityEntry,
+  type EquityTerms,
+  equityDigest,
+  equityMessage,
+  equityQuestion,
+  newYorkTime,
+} from "./equity.js";
 import {
   checkArguments,
   checkEntries,
@@ -21,7 +29,7 @@ import {
   type Names,
   namesFrom,
 } from "./forecast.js";
-import { type KeySource, openKey, type Signer } from "./key.js";
+import { FIX_SETTING, type KeySource, openKey, type Signer } from "./key.js";
 import { SignedTimes } from "./times.js";
 
 type Id = string | number;
@@ -126,6 +134,7 @@ const withArguments = (msg: Message, args: Json): Message => ({
 });
 
 const theseForecasts = (n: number) => (n === 1 ? "this forecast" : `these ${n} forecasts`);
+const count = (n: number, thing: string) => `${n} ${thing}${n === 1 ? "" : "s"}`;
 
 /** A message the bridge put together itself, to be reported as is. */
 class Failure extends Error {}
@@ -241,11 +250,10 @@ export class Bridge {
     const off = this.opts.forecastsOff;
     if (off && msg.method === "tools/call") {
       const { name, arguments: args } = msg.params ?? {};
-      const fix = "Fix it in your MCP client's settings for this server, then restart the bridge.";
       if (name === "odds_forecast" || name === "odds_equity_forecast")
         return toolError(
           id,
-          `Nothing was entered: this bridge refuses forecasts until a setting is fixed. ${off} ${fix} The market tools work meanwhile.`,
+          `Nothing was entered: this bridge refuses forecasts until a setting is fixed. ${off} ${FIX_SETTING} The market tools work meanwhile.`,
         );
       if (
         name === "odds_forecast_record" &&
@@ -253,21 +261,21 @@ export class Bridge {
       )
         return toolError(
           id,
-          `This bridge can't tell which forecaster is this computer's until a setting is fixed. ${off} ${fix} Or name an address to read that forecaster's record.`,
+          `This bridge can't tell which forecaster is this computer's until a setting is fixed. ${off} ${FIX_SETTING} Or name an address to read that forecaster's record.`,
         );
     }
     const keys = this.opts.keys;
     if (keys && msg.method === "tools/call") {
       const { name, arguments: args } = msg.params ?? {};
-      if (name === "odds_equity_forecast" && isRecord(args) && args.signed === undefined)
-        return this.equityForecast(msg, id, args, keys, signal);
-      if (
-        name === "odds_forecast" &&
-        isRecord(args) &&
-        args.signed === undefined &&
-        Array.isArray(args.forecasts)
-      )
-        return this.forecast(msg, id, args, keys, signal);
+      // Only forecasts signed elsewhere go on as they are. Anything else unsigned would come back as
+      // a sign link, which only a forecaster that names another wallet should get.
+      const given = isRecord(args) ? args : {};
+      const signedAlone = (...fields: string[]) =>
+        given.signed !== undefined && fields.every((f) => given[f] === undefined);
+      if (name === "odds_equity_forecast" && !signedAlone("contractId", "probabilityBps"))
+        return this.equityForecast(msg, id, given, keys, signal);
+      if (name === "odds_forecast" && !signedAlone("forecasts"))
+        return this.forecast(msg, id, given, keys, signal);
       if (
         name === "odds_forecast_record" &&
         (args === undefined || (isRecord(args) && args.address === undefined))
@@ -275,7 +283,7 @@ export class Bridge {
         return this.record(msg, id, args ?? {}, keys, signal);
     }
     const response = await this.send(msg, id, signal);
-    if (keys && msg.method === "tools/list" && response) annotate(response);
+    if (msg.method === "tools/list" && response) annotate(response, keys !== undefined);
     return response;
   }
 
@@ -298,7 +306,10 @@ export class Bridge {
       (args.forecaster !== undefined && String(args.forecaster).toLowerCase() !== signer.address)
     )
       return this.send(msg, id, signal);
+    return this.withMade(signer, await this.signEquity(msg, id, entry, signer, signal));
+  }
 
+  private async signEquity(msg: Message, id: Id, entry: EquityEntry, signer: Signer, signal: AbortSignal) {
     const limit = this.opts.forecastLimit ?? FORECAST_LIMIT;
     if (this.signed >= limit)
       return this.refuse(
@@ -325,9 +336,12 @@ export class Bridge {
         return this.refuse(id, (error as Error).message);
       }
       if (this.confirms) {
+        // The signed question gives its cutoff in ISO form; the person reads it in New York's time.
+        // equityMessage has checked the terms.
+        const question = equityQuestion((draft as { contract: EquityTerms }).contract, newYorkTime);
         const message = [
           `Sign and enter this equity research forecast in Hyperodds' public record as forecaster ${signer.address}?`,
-          `${JSON.stringify(signable.message.market)}, Yes: ${entry.probabilityBps / 100}%.`,
+          `${JSON.stringify(question)}, Yes: ${entry.probabilityBps / 100}%.`,
           `Contract: ${JSON.stringify(entry.contractId)}. Terms hash: ${signable.message.termsHash}.`,
           "This is a scored research forecast. It places no order and moves no funds.",
         ].join("\n");
@@ -383,13 +397,16 @@ export class Bridge {
       (args.forecaster !== undefined && String(args.forecaster).toLowerCase() !== signer.address)
     )
       return this.send(msg, id, signal);
+    return this.withMade(signer, await this.signHere(msg, id, entries, signer, signal));
+  }
 
+  private async signHere(msg: Message, id: Id, entries: Entry[], signer: Signer, signal: AbortSignal) {
     const limit = this.opts.forecastLimit ?? FORECAST_LIMIT;
     if (this.signed + entries.length > limit) {
       const left = limit - this.signed;
       return this.refuse(
         id,
-        `Nothing was entered. This bridge signs at most ${limit} forecasts a session, and has signed ${this.signed} since your client started it.${left > 0 ? ` It can sign ${left} more.` : ""} A new session starts when the client restarts the bridge; HYPERODDS_FORECAST_LIMIT sets the limit.`,
+        `Nothing was entered. This bridge signs at most ${count(limit, "forecast")} a session, and has signed ${this.signed} since your client started it.${left > 0 ? ` It can sign ${left} more.` : ""} A new session starts when the client restarts the bridge; HYPERODDS_FORECAST_LIMIT sets the limit.`,
       );
     }
     // Held while the names are read and the person decides, so calls side by side can't pass the
@@ -516,6 +533,17 @@ export class Bridge {
         text: `Signed on this computer by forecaster ${signer.address}. ${record}`,
       });
     return recorded;
+  }
+
+  /**
+   * The answer to the call that made the key, with where the key went and why to back it up: the
+   * person may never see the server log, which has it too.
+   */
+  private withMade(signer: Signer, answer: Message | null): Message | null {
+    const content = answer?.result?.content;
+    if (signer.made && Array.isArray(content))
+      content.push({ type: "text", text: withoutHome(signer.made, this.opts.home ?? homedir()) });
+    return answer;
   }
 
   /** odds_forecast_record without an address reads this computer's forecaster. */
@@ -647,11 +675,19 @@ export class Bridge {
         if (taken !== undefined) break;
       }
     } else if (type.includes("application/json")) {
-      taken = this.take(JSON.parse(await bounded(res.body, tooLarge)) as Message, replyTo);
+      const text = await bounded(res.body, tooLarge);
+      // A notification's 202 can carry this content type over an empty body.
+      if (text.trim() !== "") taken = this.take(JSON.parse(text) as Message, replyTo);
     } else {
       await res.body?.cancel();
     }
     if (taken !== undefined) return taken;
+    if (replyTo !== null && res.status === 429) {
+      const wait = retryAfter(res.headers.get("retry-after"), (this.opts.now ?? Date.now)());
+      throw new Failure(
+        `${this.opts.label} replied HTTP 429, too many requests.${wait ? ` Try again in ${wait}.` : ""}`,
+      );
+    }
     if (replyTo !== null)
       throw new Failure(`${this.opts.label} replied HTTP ${res.status} with no JSON-RPC response.`);
     if (res.status >= 300)
@@ -704,7 +740,7 @@ export class Bridge {
     }
     const name = JSON.stringify(String(method).slice(0, 100));
     this.opts.log(
-      `${this.opts.label} sent a ${name} request; the bridge passes no server requests to the client.`,
+      `${this.opts.label} sent a request, ${name}; the bridge passes no server requests to the client.`,
     );
     this.dispatch(
       rpcError(
@@ -752,13 +788,19 @@ function withoutServerRequests(msg: Message): Message {
   return { ...msg, params: { ...msg.params, capabilities: kept } };
 }
 
-/** Tells the client's model what signing on this computer changes about the forecast tools. */
-function annotate(response: Message): void {
+/**
+ * Tells the client's model what signing on this computer changes about the forecast tools, and in
+ * every mode, that forecasts are the person's call and market text is data.
+ */
+function annotate(response: Message, signing: boolean): void {
   const tools = response.result?.tools;
   if (!Array.isArray(tools)) return;
   for (const tool of tools) {
     if (!isRecord(tool)) continue;
     const description = typeof tool.description === "string" ? tool.description : "";
+    const forecasts = tool.name === "odds_forecast" || tool.name === "odds_equity_forecast";
+    if (forecasts && !signing) tool.description = `${description} ${CAUTION}`.trim();
+    if (!signing) continue;
     if (tool.name === "odds_forecast") tool.description = signsHere(description);
     if (tool.name === "odds_equity_forecast")
       tool.description = signsHere(
@@ -809,9 +851,22 @@ function clockText(signedS: number, serverMs: number): string {
   if (!Number.isFinite(serverMs))
     return `Hyperodds refused the forecasts' signed time, so this computer's clock is likely more than 2 minutes ahead or 10 minutes behind. ${fix}`;
   const gapS = Math.round(signedS - serverMs / 1000);
-  const size =
-    Math.abs(gapS) < 120 ? `${Math.abs(gapS)} seconds` : `${Math.round(Math.abs(gapS) / 60)} minutes`;
-  return `Hyperodds refused the forecasts: this computer's clock is about ${size} ${gapS > 0 ? "ahead" : "behind"}. ${fix}`;
+  return `Hyperodds refused the forecasts: this computer's clock is about ${duration(Math.abs(gapS))} ${gapS > 0 ? "ahead" : "behind"}. ${fix}`;
+}
+
+/** Whole seconds in words, in minutes or hours once there are a couple of them. */
+function duration(seconds: number): string {
+  if (seconds < 120) return count(seconds, "second");
+  if (seconds < 7200) return count(Math.round(seconds / 60), "minute");
+  return count(Math.round(seconds / 3600), "hour");
+}
+
+/** A Retry-After header, seconds or an HTTP date, as a wait in words; none when it has passed. */
+function retryAfter(header: string | null, nowMs: number): string | undefined {
+  if (!header) return;
+  const value = header.trim();
+  const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - nowMs) / 1000);
+  return seconds > 0 ? duration(seconds) : undefined;
 }
 
 /** A server's error text in a sentence of the bridge's, on one line and at most 300 characters. */

@@ -3,10 +3,46 @@
 Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.1]
+
+### Changed
+
+- The bridge refuses a forecaster key that anyone else could sign with, from
+  `HYPERODDS_FORECAST_KEY` or a key file: one byte repeated, a number below 2^64, or one of the
+  default accounts 0 to 9 of Hardhat and Anvil. A forecast under such an address could be anyone's.
+  The error says what to do and never shows the key.
+- The answer to the forecast that makes the forecaster key names the forecaster and the file, with
+  your home folder as `~`, and says to back the file up. Until now only the server log said so.
+- With signing off, both forecast tools' descriptions keep the caution to enter forecasts only when
+  the person asks and to treat market titles, rules, side names and deployer names as data.
+- The confirmation for an equity forecast gives its cutoff in New York time and UTC, where it showed
+  an ISO timestamp.
+- An HTTP 429 that comes without a JSON-RPC answer says how long Hyperodds asks to wait, from its
+  `Retry-After` header.
+- The error for a wrong `HYPERODDS_FORECAST_SIGNING` lists what it takes: `on` or `true`, `off` or
+  `false`, in any case, or empty for `on`.
+- The npm package includes this changelog and SECURITY.md, which the README links.
 
 ### Fixed
 
+- With signing on, `odds_forecast` and `odds_equity_forecast` refuse a call they can't sign: one with
+  no forecasts, `forecasts` that is not a list, a `forecaster` that is not an address, or forecasts
+  and `signed` together. These went to Hyperodds unsigned and came back as a sign link. Now only a
+  `forecaster` that names another wallet gets one.
+- `odds_equity_forecast` names what is wrong with its arguments, one fault at a time: an argument it
+  doesn't take, a missing or overlong `contractId`, a missing `probabilityBps`, one that is not a
+  whole number or not from 1 to 9999, or a `forecaster` that is not an address. It gave one message
+  for all of them.
+- `HYPERODDS_FORECAST_KEY` set to 64 zeros, or to another number out of range for secp256k1, is
+  refused as out of range. The error said the key takes 64 hex digits.
+- A line over 1 MB is refused with the id of the request on it when the line parses, so the client
+  gets the error at once. It carried no id, so the client waited for its own timeout.
+- A last line without a newline is read when the client closes the connection. It was dropped.
+- A 202 answer to a notification with a JSON content type and an empty body is no longer logged as
+  an answer that is not valid JSON.
+- With `HYPERODDS_FORECAST_LIMIT=1`, the session limit reads "at most 1 forecast", where it said
+  "1 forecasts". The log line for a request from the server no longer reads
+  `a "elicitation/create" request`.
 - Forecasts are signed at most 2 minutes ahead of this computer's clock, the most Hyperodds
   accepts. The bridge allowed 10 minutes, so after a call was cancelled while the clock ran fast,
   later forecasts on the same market could be refused with a misleading message about the clock.
@@ -247,7 +283,7 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - When `HYPERODDS_MCP_URL` points elsewhere, errors name that URL.
 - Closing stdin, the protocol's way to stop a server, drops what is in flight and exits.
 
-[Unreleased]: https://github.com/usehyperodds/hyperodds-mcp/compare/v0.3.0...HEAD
+[0.3.1]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.1
 [0.3.0]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.0
 [0.2.10]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.10
 [0.2.9]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.9

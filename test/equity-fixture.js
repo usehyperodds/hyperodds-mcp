@@ -1,5 +1,5 @@
 import { equityQuestion, equityTermsHash } from "../dist/equity.js";
-import { TEST_ADDRESS } from "./vectors.js";
+import { KEY_ADDRESS } from "./vectors.js";
 
 export const NOW = Date.parse("2026-12-07T12:00:00Z");
 export const TERMS = {
@@ -35,7 +35,7 @@ export const TERMS = {
 };
 export const ENTRY = { contractId: TERMS.contract.id, probabilityBps: 6200 };
 
-export function equityDraft(args = ENTRY, forecaster = TEST_ADDRESS.toLowerCase(), now = NOW) {
+export function equityDraft(args = ENTRY, forecaster = KEY_ADDRESS.toLowerCase(), now = NOW) {
   return {
     status: "draft",
     draftState: "open",

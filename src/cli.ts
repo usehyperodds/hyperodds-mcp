@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
 import { Bridge, FORECAST_LIMIT } from "./bridge.js";
 import { keyPath, takeKey } from "./key.js";
+import { Lines } from "./lines.js";
 import { proxyNote } from "./proxy.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
@@ -24,7 +25,8 @@ Environment:
   HYPERODDS_FORECAST_KEY      private key made for forecasts, 64 hex digits (default: the key
                               made on the first forecast, kept in ${keyPath()})
   HYPERODDS_FORECAST_KEY_FILE absolute path of a file that holds that key, instead
-  HYPERODDS_FORECAST_SIGNING  off to leave forecasts unsigned, for a sign link (default on)
+  HYPERODDS_FORECAST_SIGNING  off or false to leave forecasts unsigned, for a sign link; on, true
+                              or empty to sign them here (default on), in any case
   HYPERODDS_FORECAST_LIMIT    most forecasts signed in a session, from start to exit
                               (default ${FORECAST_LIMIT})
   HYPERODDS_SITE_URL          site that publishes the server's forecast records, for links to
@@ -92,7 +94,7 @@ if (keyFile && !isAbsolute(keyFile)) problems.push("HYPERODDS_FORECAST_KEY_FILE 
 if (keyFile && envKey) problems.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
 const signing = process.env.HYPERODDS_FORECAST_SIGNING ?? "";
 if (!["", "on", "off", "true", "false"].includes(signing.trim().toLowerCase()))
-  problems.push("HYPERODDS_FORECAST_SIGNING must be on or off.");
+  problems.push("HYPERODDS_FORECAST_SIGNING must be on or true, off or false, in any case, or empty for on.");
 const signs = !["off", "false"].includes(signing.trim().toLowerCase());
 const limitSetting = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
 if (!/^\d{1,6}$/.test(limitSetting) || Number(limitSetting) < 1)
@@ -124,40 +126,22 @@ const bridge = new Bridge({
 if (process.stdin.isTTY)
   log(`Waiting for an MCP client on stdin, forwarding to ${shown}. Run with --help for usage.`);
 
-// The server takes 256 KB a message, so a line of 1 MB is never one, and the bridge won't hold it.
-const MAX_LINE_BYTES = 1_000_000;
-const tooLong = () => {
-  log("The client sent a line over 1 MB; the bridge dropped it.");
-  write({
-    jsonrpc: "2.0",
-    id: null,
-    error: { code: -32600, message: "Invalid request: a message is over 1 MB, the most the bridge takes." },
-  });
-};
-
-// Messages end at "\n" only. readline would also split at U+2028 and U+2029, which JSON allows
-// unescaped inside strings; a trailing "\r" is whitespace to JSON.parse.
-let buffer = "";
-// Set while the rest of a line over the limit is still to come; all of it is dropped.
-let dropping = false;
+const lines = new Lines(
+  (line) => bridge.receive(line),
+  (id) => {
+    log("The client sent a line over 1 MB; the bridge dropped it.");
+    write({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32600, message: "Invalid request: a message is over 1 MB, the most the bridge takes." },
+    });
+  },
+);
 process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk: string) => {
-  buffer += chunk;
-  for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
-    const line = buffer.slice(0, end);
-    buffer = buffer.slice(end + 1);
-    if (dropping) dropping = false;
-    else if (Buffer.byteLength(line) > MAX_LINE_BYTES) tooLong();
-    else bridge.receive(line);
-  }
-  if (!dropping && Buffer.byteLength(buffer) > MAX_LINE_BYTES) {
-    dropping = true;
-    tooLong();
-  }
-  if (dropping) buffer = "";
-});
+process.stdin.on("data", (chunk: string) => lines.push(chunk));
 // The client closing stdin is how MCP asks a server to stop: drop what is in flight and exit.
 process.stdin.on("end", () => {
+  lines.end();
   bridge.close();
   process.stdout.write("", () => process.exit(0));
 });

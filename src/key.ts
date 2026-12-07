@@ -30,6 +30,8 @@ export interface Signer {
   readonly address: string;
   /** Signs a 32-byte digest: 65 bytes, r ‖ s ‖ v with v 27 or 28, as 0x hex. */
   sign(digest: Uint8Array): string;
+  /** Set only when this call made the key: where it went, and why to back it up. */
+  readonly made?: string;
 }
 
 export interface KeySource {
@@ -58,6 +60,9 @@ export function takeKey(env: NodeJS.ProcessEnv = process.env): string | undefine
   return key;
 }
 
+/** The last words of every refusal caused by a setting, which the bridge reads only at startup. */
+export const FIX_SETTING = "Fix it in your MCP client's settings for this server, then restart the bridge.";
+
 export const errno = (error: unknown) => (error as NodeJS.ErrnoException)?.code ?? "unknown error";
 // Windows has no owner and mode bits to check; the key relies on the permissions of %APPDATA%.
 const posix = process.platform !== "win32";
@@ -73,6 +78,8 @@ const MADE = {
   fileOwner: "Move it aside, and the next forecast makes a key of your own.",
   hardLink: "Replace it with a copy of its own, or move it aside to make a new key on the next forecast.",
   notKey: "Move it aside to make a new one on the next forecast.",
+  outOfRange: "Move it aside to make a new one on the next forecast.",
+  known: "Move it aside to make a new one on the next forecast.",
 };
 const REAL_PATH = "Set HYPERODDS_FORECAST_KEY_FILE to the key's real path instead.";
 const NAMED: typeof MADE = {
@@ -84,6 +91,8 @@ const NAMED: typeof MADE = {
   fileOwner: "Use a key file of your own.",
   hardLink: "Replace it with a copy of its own.",
   notKey: "A key file holds 64 hex digits, with or without 0x.",
+  outOfRange: "Read as a number, a key is above zero and below the order of the secp256k1 curve.",
+  known: "Put a key of your own in it.",
 };
 type Fixes = typeof MADE;
 
@@ -168,14 +177,57 @@ function checkFile(path: string, fd: number, fix: Fixes): void {
     );
 }
 
-function parse(text: string): Uint8Array | null {
+/**
+ * Hardhat's and Anvil's default accounts 0 to 9, from the mnemonic "test test test test test test
+ * test test test test test junk", as `cast wallet address --mnemonic-index` derives them.
+ */
+const DEV_ACCOUNTS: ReadonlySet<string> = new Set([
+  "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+  "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+  "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+  "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
+  "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc",
+  "0x976ea74026e726554db657fa54763abd0c3a0aa9",
+  "0x14dc79964da2c08b23698b3d3cc7ca32193d9955",
+  "0x23618e81e3f5cdf7f54c3d65f7fbc0abf5b21e8f",
+  "0xa0ee7a142d267c1f36714e4a8f75612f20a79720",
+]);
+
+/** Why a key won't do. */
+type Unusable = "notKey" | "outOfRange" | "known";
+
+function parse(text: string): Signer | Unusable {
   const hex = text.trim().replace(/^0x/i, "");
-  if (!/^[0-9a-f]{64}$/i.test(hex)) return null;
+  if (!/^[0-9a-f]{64}$/i.test(hex)) return "notKey";
   const key = hexToBytes(hex);
-  return secp256k1.utils.isValidSecretKey(key) ? key : null;
+  if (!secp256k1.utils.isValidSecretKey(key)) return "outOfRange";
+  // Anyone can sign with these, so what is forecast under their address could be anyone's: one
+  // byte repeated, a number small enough to guess, or a development account.
+  if (key.every((b) => b === key[0]) || key.subarray(0, 24).every((b) => b === 0)) return "known";
+  const found = signer(key);
+  return DEV_ACCOUNTS.has(found.address) ? "known" : found;
 }
 
-function signer(key: Uint8Array): Signer {
+/** What is wrong with the key in HYPERODDS_FORECAST_KEY; never what it is. */
+const ENV_KEY: Record<Unusable, string> = {
+  notKey: "HYPERODDS_FORECAST_KEY is not a private key: it takes 64 hex digits, with or without 0x.",
+  outOfRange:
+    "HYPERODDS_FORECAST_KEY is out of range for a private key: read as a number, a key is above zero and below the order of the secp256k1 curve.",
+  known:
+    "HYPERODDS_FORECAST_KEY is a publicly known key, such as a test account's, so anyone could forecast under its address. Use a key of your own, or unset the variable to use the key the bridge makes.",
+};
+
+/** The same for a key file, after its path. */
+const FILE_KEY: Record<Unusable, string> = {
+  notKey: "does not hold a forecaster key.",
+  outOfRange: "holds a number out of range for a private key, so the bridge won't sign with it.",
+  known:
+    "holds a publicly known key, such as a test account's, so anyone could forecast under its address, and the bridge won't sign with it.",
+};
+
+/** Signs with any key; the checks are for keys a person gives the bridge, in openKey. */
+export function signer(key: Uint8Array): Signer {
   const publicKey = secp256k1.getPublicKey(key, false);
   return {
     address: `0x${bytesToHex(keccak_256(publicKey.subarray(1)).subarray(12))}`,
@@ -203,9 +255,9 @@ function read(path: string, fix: Fixes = MADE): Signer | null {
     checkFile(path, fd, fix);
     checkFolder(dirname(path), fix);
     // A key file is 67 bytes; don't read a large file whole to find that out.
-    const key = fstatSync(fd).size <= 1024 ? parse(readFileSync(fd, "utf8")) : null;
-    if (!key) throw new Error(`${path} does not hold a forecaster key. ${fix.notKey}`);
-    return signer(key);
+    const key = fstatSync(fd).size <= 1024 ? parse(readFileSync(fd, "utf8")) : "notKey";
+    if (typeof key === "string") throw new Error(`${path} ${FILE_KEY[key]} ${fix[key]}`);
+    return key;
   } finally {
     closeSync(fd);
   }
@@ -219,11 +271,8 @@ function read(path: string, fix: Fixes = MADE): Signer | null {
 export function openKey(source: KeySource, create: boolean): Signer | null {
   if (source.env) {
     const key = parse(source.env);
-    if (!key)
-      throw new Error(
-        "HYPERODDS_FORECAST_KEY is not a private key: it takes 64 hex digits, with or without 0x.",
-      );
-    return signer(key);
+    if (typeof key === "string") throw new Error(`${ENV_KEY[key]} ${FIX_SETTING}`);
+    return key;
   }
   if (source.file) {
     const named = read(source.file, NAMED);
@@ -261,7 +310,8 @@ export function openKey(source: KeySource, create: boolean): Signer | null {
   } finally {
     rmSync(temp, { force: true });
   }
-  const made = signer(key);
-  source.log(`Made forecaster ${made.address} and saved its key to ${path}. Back up that file to keep it.`);
-  return made;
+  const { address, sign } = signer(key);
+  const made = `Made forecaster ${address} and saved its key to ${path}. Back up that file: whoever holds it can forecast under this address, and without it no one can add to its record.`;
+  source.log(made);
+  return { address, sign, made };
 }
