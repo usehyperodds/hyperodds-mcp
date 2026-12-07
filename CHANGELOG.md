@@ -3,7 +3,7 @@
 Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.3.1]
+## [0.3.1] - 2026-12-07
 
 ### Changed
 
