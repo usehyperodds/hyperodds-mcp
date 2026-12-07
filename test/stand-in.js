@@ -1,7 +1,8 @@
 // The hosted server's forecast tools as the forecast record's spec fixes them: drafts, with typed
 // data when a forecaster is named; signed submissions (message version 2), checked for a valid
-// low-s signature, each market's title and first side, the time window, nonce reuse and signed-time
-// order; and each forecaster's pending count. odds_fair names any outcome but the unlisted ones.
+// low-s signature, each market's title and first side, the time window (10 minutes behind to 2
+// ahead), nonce reuse and signed-time order, the same message sent again getting its first answer;
+// and each forecaster's pending count. odds_fair names any outcome but the unlisted ones.
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
@@ -159,7 +160,8 @@ export function standIn({
     structuredContent: bareRefusals ? { code, entries } : { status: "refused", code, entries },
     isError: true,
   });
-  const used = new Set();
+  /** The first answer to each forecaster's nonce, and the message it answered. */
+  const used = new Map();
   const latest = new Map();
   const pending = new Map();
   const recorded = [];
@@ -209,10 +211,14 @@ export function standIn({
     const forecaster = message.forecaster.toLowerCase();
     if (!lowS(signature) || recover(type, message, signature) !== forecaster)
       return refusal("bad_signature", "The signature does not match the forecaster.");
-    if (Math.abs(message.time - now() / 1000) > 600) return refusal("stale_time", "The time is stale.");
-    if (used.has(`${forecaster}:${message.nonce}`))
-      return refusal("replayed", "This nonce was already used by this forecaster.");
+    const nowS = Math.floor(now() / 1000);
+    if (message.time < nowS - 600 || message.time > nowS + 120)
+      return refusal("stale_time", "The time is stale.");
     const entries = type === "Forecast" ? [message] : message.forecasts;
+    const same = JSON.stringify([type, message.time, entries.map((e) => [e.outcome, e.probabilityBps])]);
+    const first = used.get(`${forecaster}:${message.nonce}`);
+    if (first?.same === same) return structuredClone(first.answer);
+    if (first) return refusal("replayed", "This nonce was already used by this forecaster.");
     const named = (e) => e.market === marketOf(e.outcome).title && e.side === marketOf(e.outcome).sides[0];
     const mismatched = entries
       .map(({ outcome }, index) => ({ index, outcome }))
@@ -236,7 +242,6 @@ export function standIn({
         "One or more forecasts were refused.",
         late.map((e) => ({ ...e, code: "out_of_order", error: "A later forecast is recorded." })),
       );
-    used.add(`${forecaster}:${message.nonce}`);
     for (const { outcome } of entries) latest.set(`${forecaster}:${outcome}`, message.time);
     batch++;
     const forecasts = entries.map(({ outcome, probabilityBps }) => {
@@ -244,7 +249,9 @@ export function standIn({
       return { id: recorded.length, outcome, probabilityBps, cutoff: "2026-11-22T06:00:00.000Z" };
     });
     pending.set(forecaster, (pending.get(forecaster) ?? 0) + forecasts.length);
-    return ok({ status: "recorded", batch, forecaster, day: "2026-11-22", forecasts });
+    const answer = ok({ status: "recorded", batch, forecaster, day: "2026-11-22", forecasts });
+    used.set(`${forecaster}:${message.nonce}`, { same, answer: structuredClone(answer) });
+    return answer;
   }
 
   function fair({ outcome }) {

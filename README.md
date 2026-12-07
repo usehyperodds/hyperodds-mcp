@@ -198,7 +198,8 @@ signature holds on Hyperodds' mainnet record only. If you forecast a market agai
 signed latest is the one scored; earlier ones stay in the record. The bridge signs each forecast at
 least a second after its last one on the same market, so a quick revision still counts. It keeps
 those times in `forecast-times.json`, in the folder of the key it makes, whichever key it signs
-with. The record itself pays no prizes.
+with. If the answer to a signed forecast is lost on the way, the bridge sends the same signed
+message once more, and Hyperodds records it only once. The record itself pays no prizes.
 
 ### Equity research forecasts
 

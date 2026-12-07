@@ -1,8 +1,8 @@
 /**
  * The signed time of the last forecast this computer sent on each outcome, per forecaster, kept
  * beside the key. Hyperodds counts the forecast signed latest and refuses one signed no later than
- * the last it accepted on that outcome (out_of_order), so a revision within the same second, or
- * after the clock steps back, is signed a second past the last one instead.
+ * the last it accepted on that outcome (out_of_order), so a revision within the same second, one
+ * sent beside another, or one after the clock steps back, is signed a second past the last instead.
  */
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -13,8 +13,8 @@ type Sent = Record<string, Record<string, number>>;
 
 /** Times older than this can't be later than a fresh one, unless the clock stepped back a day. */
 const KEEP_S = 86_400;
-/** Hyperodds refuses a time further than this from its clock (stale_time). */
-const AHEAD_S = 600;
+/** Hyperodds refuses a time further than this ahead of its clock (stale_time). */
+const AHEAD_S = 120;
 /** A day of forecasts at the server's daily cap is about 20 KB. */
 const MAX_BYTES = 1_000_000;
 
@@ -22,23 +22,53 @@ const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 export class SignedTimes {
+  /**
+   * The latest time handed out on each forecaster's outcome to calls still out, and how many are
+   * out. The file gets a time only once its call is answered, too late for a call sent beside it.
+   */
+  private readonly out = new Map<string, { time: number; calls: number }>();
+
   constructor(
     private readonly file: string,
     private readonly log: (line: string) => void,
   ) {}
 
   /**
-   * Now, or a second past the latest time sent on any of these outcomes, but never more than
-   * AHEAD_S past now. Throws, with the fix, when the folder fails the key folder's checks.
+   * Now, or a second past the latest time sent or still out on any of these outcomes, but never more
+   * than AHEAD_S past now. Throws, with the fix, when the folder fails the key folder's checks. The
+   * time is out until record or free settles it.
    */
   next(forecaster: string, outcomes: number[], nowMs: number): number {
     prepareFolder(dirname(this.file));
     const nowS = Math.floor(nowMs / 1000);
     const mine = this.read(nowS)[forecaster] ?? {};
-    return Math.min(nowS + AHEAD_S, Math.max(nowS, ...outcomes.map((o) => (mine[o] ?? -1) + 1)));
+    const later = outcomes.map(
+      (o) => Math.max(mine[o] ?? -1, this.out.get(`${forecaster} ${o}`)?.time ?? -1) + 1,
+    );
+    const time = Math.min(nowS + AHEAD_S, Math.max(nowS, ...later));
+    for (const o of outcomes) {
+      const key = `${forecaster} ${o}`;
+      const out = this.out.get(key) ?? { time, calls: 0 };
+      this.out.set(key, { time: Math.max(out.time, time), calls: out.calls + 1 });
+    }
+    return time;
   }
 
+  /**
+   * Settles a refused call's time. A refusal spends nothing, so the time is free again once no other
+   * call on its outcomes is out.
+   */
+  free(forecaster: string, outcomes: number[]): void {
+    for (const o of outcomes) {
+      const key = `${forecaster} ${o}`;
+      const out = this.out.get(key);
+      if (out && --out.calls === 0) this.out.delete(key);
+    }
+  }
+
+  /** Settles a call that may have been recorded, and saves its time. */
   record(forecaster: string, outcomes: number[], time: number, nowMs: number): void {
+    this.free(forecaster, outcomes);
     const nowS = Math.floor(nowMs / 1000);
     const sent = this.read(nowS);
     const mine = sent[forecaster] ?? {};

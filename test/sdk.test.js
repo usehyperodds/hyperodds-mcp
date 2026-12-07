@@ -63,6 +63,7 @@ describe("the official MCP SDK client", () => {
       [[], "batch_size"],
       [[{ outcome: 42400, probabilityBps: 0 }], "invalid_request"],
       [[{ outcome: "42400", probabilityBps: 6200 }], "invalid_request"],
+      [[two[0], { ...two[0], probabilityBps: 3100 }], "duplicate_outcome"],
     ];
     for (const [forecasts, code] of refusals) {
       const refused = await call("odds_forecast", { forecasts });

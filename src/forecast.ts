@@ -147,7 +147,7 @@ const isEntry = (e: unknown): e is Entry => {
 /** Forecasts the bridge can't sign, with the code the server gives the same refusal. */
 export class EntryError extends Error {
   constructor(
-    readonly code: "batch_size" | "invalid_request",
+    readonly code: "batch_size" | "duplicate_outcome" | "invalid_request",
     message: string,
   ) {
     super(message);
@@ -157,9 +157,10 @@ export class EntryError extends Error {
 const ENTRY_KEYS: ReadonlySet<string> = new Set(["outcome", "probabilityBps"]);
 
 /**
- * The forecasts asked for, if they can be signed: 1 to 50, each an outcome id and a probabilityBps
- * and nothing else. A key the message has no place for is refused, as the server refuses it: an
- * agent that sent side: 1 would otherwise sign a probability for the other side than it meant.
+ * The forecasts asked for, if they can be signed: 1 to 50 on different outcomes, each an outcome id
+ * and a probabilityBps and nothing else. A key the message has no place for is refused, as the
+ * server refuses it: an agent that sent side: 1 would otherwise sign a probability for the other
+ * side than it meant.
  */
 export function checkEntries(entries: unknown): Entry[] {
   if (!Array.isArray(entries) || !entries.every(isEntry))
@@ -175,6 +176,12 @@ export function checkEntries(entries: unknown): Entry[] {
     );
   if (entries.length < 1 || entries.length > MAX_BATCH)
     throw new EntryError("batch_size", "Send from 1 to 50 forecasts at a time.");
+  const seen = new Set<number>();
+  for (const { outcome } of entries) {
+    if (seen.has(outcome))
+      throw new EntryError("duplicate_outcome", `Outcome ${outcome} appears twice. Send each outcome once.`);
+    seen.add(outcome);
+  }
   return entries.map(({ outcome, probabilityBps }) => ({ outcome, probabilityBps }));
 }
 

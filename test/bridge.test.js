@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { Bridge, MAX_ANSWER_BYTES } from "../dist/bridge.js";
+import { digest } from "../dist/forecast.js";
 import { openKey } from "../dist/key.js";
 import { marketOf, recover, standIn, TOOLS } from "./stand-in.js";
 import { TEST_ADDRESS as CHECKSUMMED, TEST_KEY } from "./vectors.js";
@@ -568,6 +569,9 @@ describe("forecasts signed on this computer", () => {
       forecasts: Array.from({ length: 51 }, (_, i) => ({ outcome: i, probabilityBps: 5000 })),
     });
     await h.call(3, "odds_forecast", { forecasts: [] });
+    await h.call(4, "odds_forecast", { forecasts: [ten[0], ten[1], { ...ten[0], probabilityBps: 4000 }] });
+    // Refused before a market is read or the person asked, as the server would refuse it after.
+    assert.equal(h.reads.length, 0);
     assert.equal(h.sent.length, 0);
     assert.deepEqual(
       h.out.map(({ result }) => [result.isError, result.structuredContent, result.content[0].text]),
@@ -586,6 +590,11 @@ describe("forecasts signed on this computer", () => {
           true,
           { status: "refused", code: "batch_size", entries: [] },
           "Send from 1 to 50 forecasts at a time.",
+        ],
+        [
+          true,
+          { status: "refused", code: "duplicate_outcome", entries: [] },
+          `Outcome ${ten[0].outcome} appears twice. Send each outcome once.`,
         ],
       ],
     );
@@ -652,7 +661,10 @@ describe("forecasts signed on this computer", () => {
       method: "tools/call",
       params: { name: "odds_forecast", arguments: { forecasts: ten } },
     });
-    assert.match(undated.out[0].result.content[0].text, /clock is likely more than 10 minutes off\./);
+    assert.match(
+      undated.out[0].result.content[0].text,
+      /clock is likely more than 2 minutes ahead or 10 minutes behind\./,
+    );
   });
 
   test("signs a quick revision later than the last forecast on its outcomes, across restarts", async () => {
@@ -761,9 +773,47 @@ describe("forecasts signed on this computer", () => {
     const file = join(dirname(h.path), "forecast-times.json");
     writeFileSync(file, JSON.stringify({ [TEST_ADDRESS]: { [ten[0].outcome]: frozen / 1000 + 86_400 } }));
     await h.call(1, "odds_forecast", { forecasts: ten.slice(0, 2) });
-    assert.equal(h.sent[0].body.params.arguments.signed.message.time, frozen / 1000 + 600);
+    assert.equal(h.sent[0].body.params.arguments.signed.message.time, frozen / 1000 + 120);
     assert.equal(h.out[0].result.structuredContent.status, "recorded");
-    assert.equal(JSON.parse(readFileSync(file, "utf8"))[TEST_ADDRESS][ten[0].outcome], frozen / 1000 + 600);
+    assert.equal(JSON.parse(readFileSync(file, "utf8"))[TEST_ADDRESS][ten[0].outcome], frozen / 1000 + 120);
+  });
+
+  test("a call cancelled while the clock ran fast doesn't sign later forecasts past the server's window", async () => {
+    const frozen = 1763719200_000;
+    let clock = frozen + 180_000;
+    const server = standIn({ now: () => frozen });
+    const h = harness(
+      (body) =>
+        body.id === undefined
+          ? accepted()
+          : isRead(body) || body.id !== 1
+            ? json(server.answer(body))
+            : new Promise(() => {}),
+      undefined,
+      "Hyperodds",
+      {
+        keys: { env: TEST_KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+        now: () => clock,
+      },
+    );
+    const call = (id) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "odds_forecast", arguments: { forecasts: [ten[0]] } },
+    });
+    h.bridge.receive(JSON.stringify(call(1)));
+    await reads();
+    h.bridge.receive(
+      JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } }),
+    );
+    await h.bridge.idle();
+    assert.deepEqual(h.out, []);
+    // The clock is set right; the cancelled call's time may have been recorded, three minutes ahead.
+    clock = frozen;
+    await h.send(call(2));
+    assert.equal(h.sent.at(-1).body.params.arguments.signed.message.time, frozen / 1000 + 120);
+    assert.equal(h.out[0].result.structuredContent.status, "recorded");
   });
 
   test("a refused forecast leaves its time free", async () => {
@@ -790,11 +840,56 @@ describe("forecasts signed on this computer", () => {
       method: "tools/call",
       params: { name: "odds_forecast", arguments: { forecasts: ten } },
     };
-    await h.send({ ...call, id: 1 }, { ...call, id: 2 });
+    await h.send({ ...call, id: 1 });
+    await h.send({ ...call, id: 2 });
     assert.deepEqual(
       h.sent.map((x) => x.body.params.arguments.signed.message.time),
       [1763719200, 1763719200],
     );
+  });
+
+  test("signs calls side by side on one outcome a second apart, so both are recorded", async () => {
+    const frozen = 1763719200_000;
+    const server = standIn({ now: () => frozen });
+    // Holds each submission until both are out, so neither is answered before the other is signed.
+    let release;
+    const both = new Promise((r) => {
+      release = r;
+    });
+    let out = 0;
+    const h = harness(
+      async (body) => {
+        if (!isRead(body)) {
+          if (++out === 2) release();
+          await both;
+        }
+        return json(server.answer(body));
+      },
+      undefined,
+      "Hyperodds",
+      {
+        keys: { env: TEST_KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+        now: () => frozen,
+      },
+    );
+    const call = (id, forecasts) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "odds_forecast", arguments: { forecasts } },
+    });
+    await h.send(
+      call(1, [{ ...ten[0], probabilityBps: 4000 }]),
+      call(2, [{ ...ten[0], probabilityBps: 6000 }, ten[1]]),
+    );
+    const times = h.sent.map((x) => x.body.params.arguments.signed.message.time);
+    assert.deepEqual(times.sort(), [1763719200, 1763719201]);
+    assert.ok(h.out.every((m) => m.result.structuredContent.status === "recorded"));
+
+    // Once both are answered, the next forecast on the outcome is signed after the later one.
+    await h.send(call(3, [ten[0]]));
+    assert.equal(h.sent[2].body.params.arguments.signed.message.time, 1763719202);
+    assert.equal(h.out[2].result.structuredContent.status, "recorded");
   });
 
   test("says in plain words when a forecast signed later is already recorded", async () => {
@@ -880,12 +975,112 @@ describe("forecasts signed on this computer", () => {
     assert.deepEqual(h.out, [{ jsonrpc: "2.0", id: 4, result: closed }]);
     assert.equal(h.sent.length, 1);
 
-    // A nonce already used: the stand-in refuses the same signed message sent again.
-    const replay = signing();
+    // A nonce already used on another message: the stand-in, like the server, refuses it.
+    const replay = signing({}, { env: TEST_KEY });
     await replay.call(1, "odds_forecast", { forecasts: ten });
-    await replay.send({ ...replay.sent[0].body, id: 2 });
+    const { type, message } = replay.sent[0].body.params.arguments.signed;
+    const changed = { ...message, forecasts: [{ ...message.forecasts[0], probabilityBps: 1 }] };
+    const signer = openKey({ env: TEST_KEY, path: replay.path, log: assert.fail }, false);
+    const signature = signer.sign(digest({ type, message: changed }));
+    await replay.call(2, "odds_forecast", { signed: { type, message: changed, signature } });
     assert.equal(replay.out[1].result.isError, true);
     assert.equal(replay.out[1].result.structuredContent.code, "replayed");
+  });
+
+  test("sends the same signed forecasts again when the answer is lost, and they are recorded once", async () => {
+    const server = standIn();
+    let drop = 1;
+    const h = harness(
+      (body) => {
+        const answer = json(server.answer(body));
+        if (isRead(body) || drop-- <= 0) return answer;
+        throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+      },
+      undefined,
+      "Hyperodds",
+      { keys: { env: TEST_KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} } },
+    );
+    await h.send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "odds_forecast", arguments: { forecasts: ten.slice(0, 2) } },
+    });
+    assert.equal(h.sent.length, 2);
+    assert.deepEqual(h.sent[1].body, h.sent[0].body);
+    const [{ result }] = h.out;
+    assert.equal(result.structuredContent.status, "recorded");
+    assert.match(result.content.at(-1).text, /^Signed on this computer by forecaster /);
+    assert.equal(server.recorded.length, 2);
+    assert.deepEqual(h.logs, [
+      "Could not reach Hyperodds (ECONNRESET). Sending the same signed forecasts again.",
+    ]);
+  });
+
+  test("says forecasts may already be recorded when both answers are lost, and resends no cancelled call", async () => {
+    const server = standIn();
+    const h = harness(
+      (body) => (isRead(body) ? json(server.answer(body)) : new Promise(() => {})),
+      50,
+      "Hyperodds",
+      {
+        keys: { env: TEST_KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+        forecastLimit: 3,
+        now: () => 1763719200_000,
+      },
+    );
+    const call = (id, forecasts) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "odds_forecast", arguments: { forecasts } },
+    });
+    await h.send(call(1, ten.slice(0, 2)));
+    assert.equal(h.sent.length, 2);
+    assert.deepEqual(h.sent[1].body, h.sent[0].body);
+    assert.deepEqual(h.out, [
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          content: [
+            {
+              type: "text",
+              text: "Hyperodds did not answer within 0.05 seconds. The bridge sent these 2 forecasts twice and no answer came back, so they may already be recorded. Check the pending count in odds_forecast_record before entering them again.",
+            },
+          ],
+          isError: true,
+        },
+      },
+    ]);
+    // They may be recorded, so they keep their place under the session limit and their time.
+    await h.send(call(2, ten.slice(0, 2)));
+    assert.match(
+      h.out[1].result.content[0].text,
+      /has signed 2 since your client started it\. It can sign 1 more\./,
+    );
+    await h.send(call(3, [ten[0]]));
+    assert.equal(
+      h.sent[2].body.params.arguments.signed.message.time,
+      h.sent[0].body.params.arguments.signed.message.time + 1,
+    );
+
+    // A cancelled call is not sent again.
+    const slow = harness(
+      (body) =>
+        body.id === undefined ? accepted() : isRead(body) ? json(server.answer(body)) : new Promise(() => {}),
+      undefined,
+      "Hyperodds",
+      { keys: { env: TEST_KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} } },
+    );
+    slow.bridge.receive(JSON.stringify(call(4, [ten[0]])));
+    await reads();
+    slow.bridge.receive(
+      JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 4 } }),
+    );
+    await slow.bridge.idle();
+    assert.equal(slow.sent.filter((x) => x.body.params.arguments?.signed).length, 1);
+    assert.deepEqual(slow.out, []);
   });
 
   test("leaves alone the calls it does not sign", async () => {
@@ -915,9 +1110,8 @@ describe("forecasts signed on this computer", () => {
   });
 
   test("signs each market's title and first side as odds_fair gives them, and enters nothing when a read fails", async () => {
-    // Two forecasts on one market read its names once; the server refuses the duplicate itself.
     const h = signing({}, { env: TEST_KEY });
-    await h.call(1, "odds_forecast", { forecasts: [ten[0], ten[1], { ...ten[0], probabilityBps: 4000 }] });
+    await h.call(1, "odds_forecast", { forecasts: ten.slice(0, 2) });
     assert.deepEqual(
       h.reads.map((r) => r.body.params.arguments.outcome),
       [ten[0].outcome, ten[1].outcome],
@@ -925,7 +1119,7 @@ describe("forecasts signed on this computer", () => {
     const { forecasts } = h.sent[0].body.params.arguments.signed.message;
     assert.deepEqual(
       forecasts.map((f) => [f.market, f.side]),
-      [ten[0], ten[1], ten[0]].map(({ outcome }) => [marketOf(outcome).title, "Yes"]),
+      ten.slice(0, 2).map(({ outcome }) => [marketOf(outcome).title, "Yes"]),
     );
 
     const failed = (outcome, why) =>

@@ -228,7 +228,7 @@ export class Bridge {
     } catch (error) {
       const reason = controller.signal.reason;
       if (reason === "cancelled" || reason === "shutdown") return;
-      const why = error instanceof Failure ? error.message : failureText(error, this.opts);
+      const why = failureText(error, this.opts);
       this.opts.log(why);
       if (replyTo !== null) this.opts.write(rpcError(replyTo, INTERNAL_ERROR, why));
     } finally {
@@ -419,14 +419,9 @@ export class Bridge {
    * one at a time, inside the server's burst limit. A string is the refusal when a read fails.
    */
   private async names(entries: Entry[], signal: AbortSignal): Promise<Named[] | string> {
-    const read = new Map<number, Names | string>();
     const named: Named[] = [];
     for (const { outcome, probabilityBps } of entries) {
-      let names = read.get(outcome);
-      if (names === undefined) {
-        names = await this.marketNames(outcome, signal);
-        read.set(outcome, names);
-      }
+      const names = await this.marketNames(outcome, signal);
       if (typeof names === "string") return names;
       named.push({ outcome, ...names, probabilityBps });
     }
@@ -455,7 +450,11 @@ export class Bridge {
     }
   }
 
-  /** Signs the forecasts and sends them. A refusal gives back their place under the session limit. */
+  /**
+   * Signs the forecasts and sends them. A refusal gives back their place under the session limit.
+   * An answer lost on the way can follow a recording, so the same signed message goes once more:
+   * Hyperodds answers it with what it recorded the first time and never enters it twice.
+   */
   private async sign(msg: Message, id: Id, entries: Named[], signer: Signer, signal: AbortSignal) {
     const nowMs = (this.opts.now ?? Date.now)();
     const outcomes = entries.map((e) => e.outcome);
@@ -470,17 +469,39 @@ export class Bridge {
     const signable = forecastMessage(signer.address, entries, time);
     const signed = { ...signable, signature: signer.sign(digest(signable)) };
     let serverMs = Number.NaN;
-    let recorded: Message | null = null;
-    try {
-      recorded = await this.send(withArguments(msg, { signed }), id, signal, (headers) => {
+    const submit = () =>
+      this.send(withArguments(msg, { signed }), id, signal, (headers) => {
         serverMs = Date.parse(headers.get("date") ?? "");
       });
+    let recorded: Message | null = null;
+    let lost: string | null = null;
+    try {
+      try {
+        recorded = await submit();
+      } catch (error) {
+        if (signal.aborted) throw error;
+        this.opts.log(`${failureText(error, this.opts)} Sending the same signed forecasts again.`);
+        recorded = await submit();
+      }
+    } catch (error) {
+      if (signal.aborted) throw error;
+      lost = failureText(error, this.opts);
     } finally {
       // A refusal spends nothing, so its time stays free. Anything else, an answer lost on the way
       // included, may have been recorded.
       if (recorded?.error === undefined && !recorded?.result?.isError)
         times.record(signer.address, outcomes, signable.message.time, nowMs);
-      else this.signed -= entries.length;
+      else {
+        times.free(signer.address, outcomes);
+        this.signed -= entries.length;
+      }
+    }
+    if (lost !== null) {
+      const [it, them] = entries.length === 1 ? ["it", "it"] : ["they", "them"];
+      return this.refuse(
+        id,
+        `${lost} The bridge sent ${theseForecasts(entries.length)} twice and no answer came back, so ${it} may already be recorded. Check the pending count in odds_forecast_record before entering ${them} again.`,
+      );
     }
     const result = recorded?.result;
     if (!result) return recorded;
@@ -786,7 +807,7 @@ function explained(result: Result, signedS: number, serverMs: number): Result {
 function clockText(signedS: number, serverMs: number): string {
   const fix = "Set it to the correct time, then enter the forecasts again.";
   if (!Number.isFinite(serverMs))
-    return `Hyperodds refused the forecasts' signed time, so this computer's clock is likely more than 10 minutes off. ${fix}`;
+    return `Hyperodds refused the forecasts' signed time, so this computer's clock is likely more than 2 minutes ahead or 10 minutes behind. ${fix}`;
   const gapS = Math.round(signedS - serverMs / 1000);
   const size =
     Math.abs(gapS) < 120 ? `${Math.abs(gapS)} seconds` : `${Math.round(Math.abs(gapS) / 60)} minutes`;
@@ -806,6 +827,7 @@ function firstText(content: unknown): unknown {
 }
 
 function failureText(error: unknown, opts: BridgeOptions): string {
+  if (error instanceof Failure) return error.message;
   const { label, networkNote } = opts;
   const note = networkNote ? ` ${networkNote}` : "";
   if (error instanceof SyntaxError) return `${label} sent an answer that is not valid JSON.`;

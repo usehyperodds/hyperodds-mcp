@@ -44,8 +44,8 @@ The same folder checks run before every read and save of `forecast-times.json`, 
 the key that holds the time of the last forecast signed on each market, whichever way the key is
 given. The bridge reads that file only if it is a regular file of at most 1 MB, opened without
 following a link, and saves it under a new name that it then renames into place, so a link there
-is replaced, never written through. A time in it more than 10 minutes ahead of this computer's
-clock counts as 10 minutes ahead, and the bridge never signs a time further ahead than that.
+is replaced, never written through. A time in it more than 2 minutes ahead of this computer's
+clock counts as 2 minutes ahead, and the bridge never signs a time further ahead than that.
 
 On Windows, the bridge makes none of these checks, and the key relies on the permissions of
 `%APPDATA%`, which the computer's administrators can read.

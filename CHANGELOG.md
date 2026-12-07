@@ -5,6 +5,27 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Forecasts are signed at most 2 minutes ahead of this computer's clock, the most Hyperodds
+  accepts. The bridge allowed 10 minutes, so after a call was cancelled while the clock ran fast,
+  later forecasts on the same market could be refused with a misleading message about the clock.
+- When the answer to a signed forecast is lost to a timeout or a dropped connection, the bridge
+  sends the same signed message once more. Hyperodds records it once and answers with what it
+  recorded. If the second answer is lost too, the error says the forecast may already be recorded
+  and to check the pending count in `odds_forecast_record` before entering it again. Until now the
+  call failed like any other, and entering the forecast again could put it in the public record
+  twice.
+- Forecasts sent side by side on the same market are signed a second apart, so Hyperodds records
+  both. It used to refuse the second as out of order, with an explanation that blamed the clock or
+  another app.
+- A call that names one market twice is refused before any market is read or the person is asked
+  to confirm, with Hyperodds' `duplicate_outcome` code and wording. The person no longer confirms
+  a call the server then refuses.
+- Equity forecasts on research terms this version doesn't know, such as a new symbol or a new
+  rules or model version, are still refused, now with an error that says to update
+  `@hyperodds/mcp` in place of a generic mismatch.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

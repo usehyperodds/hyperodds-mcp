@@ -167,13 +167,23 @@ export function checkEquityArguments(args: Record<string, unknown>): EquityEntry
   return { contractId: args.contractId, probabilityBps: Number(args.probabilityBps) };
 }
 
+/** The research terms this version signs. Hyperodds can add symbols, rules and models later. */
+const SYMBOLS: ReadonlySet<unknown> = new Set(["AAPL", "AMZN", "META", "MSFT", "NVDA", "TSLA", "SPY", "QQQ"]);
+const RULES_VERSION = "observed-lighter-rh-twap-v1";
+const MODEL_VERSION = "lighter-rh-realized-vol-v1";
+
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const positive = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
 const timestamp = (value: unknown): value is number => positive(value) && Number.isSafeInteger(value);
 const nullablePrice = (value: unknown) => value === null || positive(value);
+const named = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
+/**
+ * Whether the terms are well formed, whichever symbol, rules and model they name: those are checked
+ * apart, so terms newer than this version are refused with the fix rather than as a mismatch.
+ */
 function validTerms(value: unknown): value is EquityTerms {
   if (!object(value) || !object(value.contract) || !object(value.anchor)) return false;
   const c = value.contract;
@@ -182,9 +192,9 @@ function validTerms(value: unknown): value is EquityTerms {
     typeof c.id !== "string" ||
     typeof value.templateId !== "string" ||
     !value.templateId ||
-    value.rulesVersion !== "observed-lighter-rh-twap-v1" ||
-    value.modelVersion !== "lighter-rh-realized-vol-v1" ||
-    !["AAPL", "AMZN", "META", "MSFT", "NVDA", "TSLA", "SPY", "QQQ"].includes(String(c.symbol)) ||
+    !named(value.rulesVersion) ||
+    !named(value.modelVersion) ||
+    !named(c.symbol) ||
     c.source !== "lighter-rh-mark" ||
     c.timezone !== "America/New_York" ||
     c.status !== "research" ||
@@ -263,6 +273,14 @@ export function equityMessage(
     BigInt(draft.nonce) > 0xffff_ffff_ffff_ffffn
   )
     throw invalid();
+  if (
+    !SYMBOLS.has(terms.contract.symbol) ||
+    terms.rulesVersion !== RULES_VERSION ||
+    terms.modelVersion !== MODEL_VERSION
+  )
+    throw new Error(
+      "Nothing was entered: this version of the bridge doesn't support Hyperodds' current equity research terms. Update @hyperodds/mcp to its latest release in your MCP client's settings, then restart the bridge.",
+    );
   return {
     type: "EquityForecast",
     draft: draft.draft,

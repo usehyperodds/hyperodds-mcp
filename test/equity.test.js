@@ -185,6 +185,44 @@ test("draft validation refuses changed terms, domain, signer, cutoff, time and n
   );
 });
 
+test("terms newer than this version are refused with the fix to update, and never signed", async () => {
+  const newer = {
+    rules: (t) => {
+      t.rulesVersion = "observed-lighter-rh-twap-v2";
+    },
+    model: (t) => {
+      t.modelVersion = "lighter-rh-realized-vol-v2";
+    },
+    symbol: (t) => {
+      t.contract.symbol = "GOOGL";
+      t.anchor.symbol = "GOOGL";
+    },
+  };
+  const update =
+    "Nothing was entered: this version of the bridge doesn't support Hyperodds' current equity research terms. Update @hyperodds/mcp to its latest release in your MCP client's settings, then restart the bridge.";
+  for (const [name, change] of Object.entries(newer)) {
+    const terms = structuredClone(TERMS);
+    change(terms);
+    const draft = {
+      ...equityDraft(),
+      contract: terms,
+      termsHash: equityTermsHash(terms),
+      market: equityQuestion(terms),
+    };
+    assert.throws(() => equityMessage(draft, ENTRY, address, NOW), { message: update }, name);
+    // Anything else wrong as well is still the mismatch.
+    assert.throws(
+      () => equityMessage({ ...draft, probabilityBps: 6199 }, ENTRY, address, NOW),
+      /did not match/,
+      name,
+    );
+    const h = harness({ draft: () => result(draft) });
+    await h.send(call(ENTRY));
+    assert.equal(h.sent.length, 1, name);
+    assert.deepEqual(h.out[0].result, { content: [{ type: "text", text: update }], isError: true }, name);
+  }
+});
+
 test("bridge fetches bound terms, signs locally and never sends the private key or claim", async () => {
   const h = harness();
   await h.send(call(ENTRY));

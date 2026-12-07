@@ -123,6 +123,10 @@ describe("the message built for this computer's key", () => {
       code: "invalid_request",
       message: "Each forecast takes only an outcome id and a probabilityBps, not side, note.",
     });
+    assert.throws(
+      () => checkEntries([entry, { ...entry, outcome: 42401 }, { ...entry, probabilityBps: 3000 }]),
+      { code: "duplicate_outcome", message: "Outcome 42400 appears twice. Send each outcome once." },
+    );
   });
 
   test("odds_forecast's arguments are signed, forecasts and forecaster, and no other", () => {
