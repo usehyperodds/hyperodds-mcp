@@ -59,11 +59,12 @@ export class SignedTimes {
    */
   next(forecaster: string, outcomes: number[], nowMs: number): number {
     prepareFolder(dirname(this.file), this.holds);
+    const who = forecaster.toLowerCase();
     const nowS = Math.floor(nowMs / 1000);
-    const mine = this.read()[forecaster] ?? {};
-    const kept = this.kept[forecaster] ?? {};
+    const mine = this.read()[who] ?? {};
+    const kept = this.kept[who] ?? {};
     const last = outcomes.map((o) =>
-      Math.max(mine[o] ?? -1, kept[o] ?? -1, this.out.get(`${forecaster} ${o}`)?.time ?? -1),
+      Math.max(mine[o] ?? -1, kept[o] ?? -1, this.out.get(`${who} ${o}`)?.time ?? -1),
     );
     const latest = Math.max(-1, ...last);
     // Signed at the cap instead, a revision would tie or trail the last, and Hyperodds would refuse it
@@ -77,7 +78,7 @@ export class SignedTimes {
     }
     const time = Math.max(nowS, latest + 1);
     for (const o of outcomes) {
-      const key = `${forecaster} ${o}`;
+      const key = `${who} ${o}`;
       const out = this.out.get(key) ?? { time, calls: 0 };
       this.out.set(key, { time: Math.max(out.time, time), calls: out.calls + 1 });
     }
@@ -90,7 +91,7 @@ export class SignedTimes {
    */
   free(forecaster: string, outcomes: number[]): void {
     for (const o of outcomes) {
-      const key = `${forecaster} ${o}`;
+      const key = `${forecaster.toLowerCase()} ${o}`;
       const out = this.out.get(key);
       if (out && --out.calls === 0) this.out.delete(key);
     }
@@ -99,8 +100,9 @@ export class SignedTimes {
   /** Settles a call that may have been recorded, and saves its time with the others kept. */
   record(forecaster: string, outcomes: number[], time: number, nowMs: number): void {
     this.free(forecaster, outcomes);
-    this.kept[forecaster] ??= {};
-    for (const o of outcomes) this.kept[forecaster][o] = Math.max(this.kept[forecaster][o] ?? 0, time);
+    const who = forecaster.toLowerCase();
+    this.kept[who] ??= {};
+    for (const o of outcomes) this.kept[who][o] = Math.max(this.kept[who][o] ?? 0, time);
     this.save(nowMs);
   }
 
@@ -192,11 +194,13 @@ export class SignedTimes {
         dropped = true;
         continue;
       }
-      const kept: Record<string, number> = {};
+      // An address in any letter case is the same forecaster's.
+      const kept = sent[who.toLowerCase()] ?? {};
+      sent[who.toLowerCase()] = kept;
       for (const [o, t] of Object.entries(times))
-        if (/^\d+$/.test(o) && typeof t === "number" && Number.isSafeInteger(t) && t >= 0) kept[o] = t;
+        if (/^\d+$/.test(o) && typeof t === "number" && Number.isSafeInteger(t) && t >= 0)
+          kept[o] = Math.max(kept[o] ?? 0, t);
         else dropped = true;
-      sent[who] = kept;
     }
     if (!dropped) return { sent };
     return {

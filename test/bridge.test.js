@@ -1062,6 +1062,28 @@ describe("forecasts signed on this computer", () => {
     assert.equal(h.out[3].result.content[0].text, behind("2 minutes", ten[1].outcome, "the forecast"));
   });
 
+  test("matches the forecaster's address in forecast-times.json in any letter case", async () => {
+    const frozen = 1763719200_000;
+    const nowS = frozen / 1000;
+    const h = signing({ now: () => frozen }, { env: KEY }, { now: () => frozen });
+    mkdirSync(dirname(h.path), { recursive: true, mode: 0o700 });
+    const file = join(dirname(h.path), "forecast-times.json");
+    // Written by hand or by another tool: in capitals, and with the checksum's mixed case.
+    const planted = {
+      [`0x${TEST_ADDRESS.slice(2).toUpperCase()}`]: { [ten[0].outcome]: nowS + 5 },
+      [KEY_ADDRESS]: { [ten[0].outcome]: nowS + 2, [ten[1].outcome]: nowS + 3 },
+    };
+    writeFileSync(file, JSON.stringify(planted), { mode: 0o600 });
+    await h.call(1, "odds_forecast", { forecasts: ten.slice(0, 2) });
+    assert.equal(h.sent[0].body.params.arguments.signed.message.time, nowS + 6);
+    assert.equal(h.out[0].result.structuredContent.status, "recorded");
+    assert.deepEqual(h.logs, []);
+    // Saved once, under the address as the bridge signs with it.
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
+      [TEST_ADDRESS]: { [ten[0].outcome]: nowS + 6, [ten[1].outcome]: nowS + 6 },
+    });
+  });
+
   test("says a clock that is days behind in days", async () => {
     const frozen = 1763719200_000;
     const h = signing({ now: () => frozen }, { env: KEY }, { now: () => frozen });

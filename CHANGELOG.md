@@ -144,6 +144,9 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   replaced without a word. A market that is not an outcome id, or a negative time, is such an entry
   and is dropped too; both were kept. Any problem with the file, such as being over 1,000,000 bytes,
   is logged once, where each forecast logged it twice.
+- A forecaster's address in `forecast-times.json` is matched in any letter case and saved in lower
+  case. One in capitals or checksum case went unmatched, so a revision could be signed no later
+  than the last and refused as out of order.
 - The bridge keeps the time of each forecast it signs in memory as well as in `forecast-times.json`,
   so a revision on the same market in the same second is signed later than the last even when the
   file can't be saved, as when a folder has its name. It signed both with the same time, and
