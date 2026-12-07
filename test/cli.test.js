@@ -26,7 +26,8 @@ const { version } = JSON.parse(readFileSync(new URL("../package.json", import.me
 const config = mkdtempSync(join(tmpdir(), "hyperodds-mcp-cli-test-"));
 after(() => rmSync(config, { recursive: true, force: true }));
 process.env.XDG_CONFIG_HOME = config;
-process.env.HYPERODDS_FORECAST_KEY = "";
+delete process.env.HYPERODDS_FORECAST_KEY;
+delete process.env.HYPERODDS_FORECAST_KEY_FILE;
 process.env.HYPERODDS_FORECAST_SIGNING = "";
 
 /**
@@ -515,15 +516,38 @@ describe("hyperodds-mcp", () => {
       assert.match(await startup(), /mine\.key holds a publicly known key, .+ checks again on each one\.\n$/);
       // The key the bridge makes, too, and nothing when there is none yet.
       const made = join(home, "hyperodds", "forecaster.key");
-      assert.equal(await startup({ HYPERODDS_FORECAST_KEY_FILE: "" }), "");
+      assert.equal(await startup({ HYPERODDS_FORECAST_KEY_FILE: undefined }), "");
       mkdirSync(dirname(made), { mode: 0o700 });
       writeFileSync(made, `${KEY}\n`, { mode: 0o640 });
       assert.match(
-        await startup({ HYPERODDS_FORECAST_KEY_FILE: "" }),
+        await startup({ HYPERODDS_FORECAST_KEY_FILE: undefined }),
         /^hyperodds-mcp: Other users of this computer can read or change .+forecaster\.key/,
       );
       // With signing off, no key is read.
       assert.equal(await startup({ HYPERODDS_FORECAST_SIGNING: "off" }), "");
+    });
+
+    test("say at startup when a key variable is set but empty, and which key is used instead", async () => {
+      const home = mkdtempSync(join(config, "emptykey-"));
+      const made = join(home, "hyperodds", "forecaster.key");
+      const startup = async (more) => (await run("", { XDG_CONFIG_HOME: home, ...more })).stderr;
+      const used = `so the bridge signs with the key in ${made}, made on the first forecast if it isn't there.\n`;
+      assert.equal(
+        await startup({ HYPERODDS_FORECAST_KEY: "" }),
+        `hyperodds-mcp: HYPERODDS_FORECAST_KEY is set but empty, ${used}`,
+      );
+      assert.equal(
+        await startup({ HYPERODDS_FORECAST_KEY_FILE: "" }),
+        `hyperodds-mcp: HYPERODDS_FORECAST_KEY_FILE is set but empty, ${used}`,
+      );
+      assert.equal(
+        await startup({ HYPERODDS_FORECAST_KEY: "", HYPERODDS_FORECAST_KEY_FILE: "" }),
+        `hyperodds-mcp: HYPERODDS_FORECAST_KEY and HYPERODDS_FORECAST_KEY_FILE are set but empty, ${used}`,
+      );
+      // With the other one set, or signing off, the empty one changes nothing.
+      assert.equal(await startup({ HYPERODDS_FORECAST_KEY: KEY, HYPERODDS_FORECAST_KEY_FILE: "" }), "");
+      assert.equal(await startup({ HYPERODDS_FORECAST_KEY: "", HYPERODDS_FORECAST_SIGNING: "off" }), "");
+      assert.equal(existsSync(made), false);
     });
 
     test("name a folder others can change at startup, for the key the bridge makes or for forecast times", {

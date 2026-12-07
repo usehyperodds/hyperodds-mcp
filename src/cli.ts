@@ -96,6 +96,11 @@ const signs = !["off", "false"].includes(signing.trim().toLowerCase());
 // key and links no record, and none of the settings for those can stand in the way of a sign link.
 const envKey = takeKey();
 const keyFile = process.env.HYPERODDS_FORECAST_KEY_FILE || undefined;
+// Set but empty, as a client's settings form may leave them; name the key that is used instead.
+const emptyKeys = [
+  envKey === "" && "HYPERODDS_FORECAST_KEY",
+  process.env.HYPERODDS_FORECAST_KEY_FILE === "" && "HYPERODDS_FORECAST_KEY_FILE",
+].filter(Boolean);
 const limit = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
 let site: string | undefined;
 // Without a key the bridge can't tell which forecaster is this computer's, so a bad key setting costs
@@ -106,6 +111,10 @@ if (signs) {
     keyFaults.push("HYPERODDS_FORECAST_KEY_FILE must be an absolute path.");
   if (keyFile && envKey)
     keyFaults.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
+  if (!envKey && !keyFile && emptyKeys.length > 0)
+    log(
+      `${emptyKeys.join(" and ")} ${emptyKeys.length === 1 ? "is" : "are"} set but empty, so the bridge signs with the key in ${keyPath()}, made on the first forecast if it isn't there.`,
+    );
   const envFault = envKey && envKeyProblem(envKey);
   if (envFault) keyFaults.push(envFault);
   problems.push(...keyFaults);
