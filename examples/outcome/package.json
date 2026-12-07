@@ -1,0 +1,26 @@
+{
+  "name": "hyperodds-outcome-agent-kit",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test.js",
+    "smoke": "tsx smoke.ts",
+    "research": "tsx research.ts",
+    "order": "tsx order.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@outcome.xyz/hip4": "1.4.0",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}
