@@ -129,9 +129,18 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   each forecast logged it twice.
 - The caution goes into a forecast tool's description once, also when Hyperodds' own description
   carries it.
-- Forecasts sent side by side on the same market are signed a second apart, so Hyperodds records
-  both. It used to refuse the second as out of order, with an explanation that blamed the clock or
-  another app.
+- Forecasts sent side by side on the same market are signed a second apart and sent in that order,
+  each once the one before it is answered, so Hyperodds records both. It used to refuse the second
+  as out of order, with an explanation that blamed the clock or another app.
+- A forecast of 30 markets or more is entered within Hyperodds' rate limit of 5 requests a second, in
+  bursts of up to 30. The bridge read the markets' names as fast as the answers came, so from about
+  the 30th market Hyperodds refused a read, or the forecast itself, as too many requests. It now
+  reads four at a time, paced to leave room for the signed forecast and the client's own calls, so
+  50 markets take about 5 seconds. A read refused for the rate, with a JSON-RPC error or a bare
+  HTTP 429, goes again, three times at most.
+- A read that fails before anything is signed, of a market's names or of an equity draft, is a tool
+  error that starts with "Nothing was entered" and says why: a 429 or a 503, a dropped connection or
+  a timeout. It was a JSON-RPC error.
 - A call that names one market twice is refused before any market is read or the person is asked
   to confirm, with Hyperodds' `duplicate_outcome` code and wording. The person no longer confirms
   a call the server then refuses.

@@ -578,6 +578,70 @@ test("answers within 55 seconds of the call when the draft came slowly and the s
   );
 });
 
+test("a draft that gets no answer is a refusal that enters nothing, after waiting out the rate limit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const limited = () =>
+    new Response("Too Many Requests", { status: 429, headers: { "content-type": "text/plain" } });
+  const failures = {
+    429: [limited, "test replied HTTP 429, too many requests."],
+    503: [
+      () =>
+        new Response("<html>maintenance</html>", { status: 503, headers: { "content-type": "text/html" } }),
+      "test replied HTTP 503 with no JSON-RPC response.",
+    ],
+    dropped: [
+      () => {
+        throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+      },
+      "The connection to test dropped before an answer came (ECONNRESET).",
+    ],
+    rpc: [
+      () =>
+        new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32028, message: "Slow down." } }),
+          {
+            status: 429,
+            headers: { "content-type": "application/json" },
+          },
+        ),
+      "Slow down.",
+    ],
+  };
+  for (const [name, [fail, why]] of Object.entries(failures)) {
+    let failing = true;
+    const h = harness({
+      forecastLimit: 1,
+      clock: () => Date.now(),
+      draft: (request) => (failing ? fail() : result(equityDraft(request.params.arguments))),
+    });
+    const answer = async (id) => {
+      h.bridge.receive(JSON.stringify(call(ENTRY, id)));
+      while (!h.out.some((m) => m.id === id)) {
+        for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+        if (!h.out.some((m) => m.id === id)) t.mock.timers.tick(100);
+      }
+      return h.out.find((m) => m.id === id).result;
+    };
+    assert.deepEqual(
+      await answer(1),
+      {
+        content: [
+          {
+            type: "text",
+            text: `Nothing was entered: the bridge gets a draft of the equity forecast from test to check and sign, and getting it failed: ${why}`,
+          },
+        ],
+        isError: true,
+      },
+      name,
+    );
+    // Refused for the rate, a draft is asked for three times.
+    assert.equal(h.sent.length, name === "429" || name === "rpc" ? 3 : 1, name);
+    failing = false;
+    assert.equal((await answer(2)).structuredContent.status, "recorded", name);
+  }
+});
+
 test("takes signed: null as left out", async () => {
   const h = harness();
   await h.send(call({ ...ENTRY, signed: null }));

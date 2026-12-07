@@ -91,6 +91,20 @@ const withNames = (handle) => {
 /** Gives the bridge's reads time to come back. */
 const reads = () => new Promise((r) => setTimeout(r, 20));
 
+/**
+ * With the test's timers and Date mocked, runs them until the bridge answers request `id`, and
+ * resolves with how long that took and the answer.
+ */
+async function answered(t, h, id) {
+  const start = Date.now();
+  for (;;) {
+    for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+    const answer = h.out.find((m) => m.id === id && m.method === undefined);
+    if (answer || Date.now() - start > 120_000) return { ms: Date.now() - start, answer };
+    t.mock.timers.tick(100);
+  }
+}
+
 const initialize = {
   jsonrpc: "2.0",
   id: 1,
@@ -1038,21 +1052,14 @@ describe("forecasts signed on this computer", () => {
     );
   });
 
-  test("signs calls side by side on one outcome a second apart, so both are recorded", async () => {
+  test("signs calls side by side on one outcome a second apart, and sends them in that order", async () => {
     const frozen = 1763719200_000;
     const server = standIn({ now: () => frozen });
-    // Holds each submission until both are out, so neither is answered before the other is signed.
-    let release;
-    const both = new Promise((r) => {
-      release = r;
-    });
-    let out = 0;
+    // How many forecasts were recorded when each signed call came in.
+    const seen = [];
     const h = harness(
-      async (body) => {
-        if (!isRead(body)) {
-          if (++out === 2) release();
-          await both;
-        }
+      (body) => {
+        if (!isRead(body)) seen.push(server.recorded.length);
         return json(server.answer(body));
       },
       undefined,
@@ -1073,7 +1080,10 @@ describe("forecasts signed on this computer", () => {
       call(2, [{ ...ten[0], probabilityBps: 6000 }, ten[1]]),
     );
     const times = h.sent.map((x) => x.body.params.arguments.signed.message.time);
-    assert.deepEqual(times.sort(), [1763719200, 1763719201]);
+    assert.deepEqual(times, [1763719200, 1763719201]);
+    // The later went out once the earlier was answered, so it could not arrive first.
+    assert.equal(seen[0], 0);
+    assert.ok(seen[1] > 0);
     assert.ok(h.out.every((m) => m.result.structuredContent.status === "recorded"));
 
     // Once both are answered, the next forecast on the outcome is signed after the later one.
@@ -1405,16 +1415,6 @@ describe("forecasts signed on this computer", () => {
         method: "tools/call",
         params: { name: "odds_forecast", arguments: { forecasts } },
       });
-    /** Runs the clock until the call is answered, and resolves with how long that took, and the answer. */
-    async function answered(h, id) {
-      const start = Date.now();
-      for (;;) {
-        for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
-        const answer = h.out.find((m) => m.id === id && m.method === undefined);
-        if (answer || Date.now() - start > 120_000) return { ms: Date.now() - start, answer };
-        t.mock.timers.tick(100);
-      }
-    }
     const signedSends = (h) => h.sent.filter((s) => s.body.params?.arguments?.signed).length;
     const asking = async (h) => {
       await h.send({ ...initialize, params: { ...initialize.params, capabilities: { elicitation: {} } } });
@@ -1429,7 +1429,7 @@ describe("forecasts signed on this computer", () => {
       isRead(body) ? after(20_000, () => json(server.answer(body))) : new Promise(() => {}),
     );
     slow.bridge.receive(call(1, [ten[0]]));
-    let r = await answered(slow, 1);
+    let r = await answered(t, slow, 1);
     assert.equal(r.ms, 55_000);
     assert.equal(r.answer.result.content[0].text, lostTwice(5));
     assert.equal(signedSends(slow), 2);
@@ -1454,13 +1454,13 @@ describe("forecasts signed on this computer", () => {
       });
     };
     const person = await confirmed(15_000);
-    r = await answered(person, 2);
+    r = await answered(t, person, 2);
     assert.equal(r.ms, 55_000);
     assert.equal(r.answer.result.content[0].text, lostTwice(10));
 
     // Confirmed with 11 seconds left: the first send gets them, and no time is left for a resend.
     const late = await confirmed(44_000);
-    r = await answered(late, 2);
+    r = await answered(t, late, 2);
     assert.equal(r.ms, 55_000);
     assert.equal(signedSends(late), 1);
     assert.equal(
@@ -1472,7 +1472,7 @@ describe("forecasts signed on this computer", () => {
     const silent = bridge(withNames(hang), { forecastLimit: 1 });
     await asking(silent);
     silent.bridge.receive(call(3, [ten[0]]));
-    r = await answered(silent, 3);
+    r = await answered(t, silent, 3);
     assert.equal(r.ms, 45_000);
     assert.deepEqual(silent.out.slice(1), [
       { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "hyperodds-mcp-1" } },
@@ -1499,7 +1499,7 @@ describe("forecasts signed on this computer", () => {
       throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
     });
     quick.bridge.receive(call(4, [ten[1]]));
-    r = await answered(quick, 4);
+    r = await answered(t, quick, 4);
     assert.equal(r.ms, 0);
     assert.equal(r.answer.result.structuredContent.status, "recorded");
   });
@@ -1602,36 +1602,179 @@ describe("forecasts signed on this computer", () => {
     }
   });
 
-  test("waits out the server's burst limit while it reads names, then signs", async () => {
-    let limited = 2;
+  test("waits out the server's rate limit while it reads names, then signs", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const refusals = {
+      "a JSON-RPC refusal": () =>
+        json({ jsonrpc: "2.0", id: null, error: { code: -32028, message: "Too many requests." } }, 429),
+      "a bare HTTP 429": () =>
+        new Response("Too Many Requests", {
+          status: 429,
+          headers: { "content-type": "text/plain", "retry-after": "1" },
+        }),
+    };
+    const why = {
+      "a JSON-RPC refusal": "Too many requests.",
+      "a bare HTTP 429": "Hyperodds replied HTTP 429, too many requests. Try again in 1 second.",
+    };
+    for (const [name, refusal] of Object.entries(refusals)) {
+      let limited = 2;
+      const server = standIn();
+      const h = harness(
+        (body) => (isRead(body) && limited-- > 0 ? refusal() : json(server.answer(body))),
+        undefined,
+        "Hyperodds",
+        {
+          keys: { env: KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+          clock: () => Date.now(),
+        },
+      );
+      const call = (id, forecasts) =>
+        h.bridge.receive(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name: "odds_forecast", arguments: { forecasts } },
+          }),
+        );
+      call(1, ten.slice(0, 1));
+      const { answer } = await answered(t, h, 1);
+      assert.equal(h.reads.length, 3, name);
+      assert.equal(answer.result.structuredContent.status, "recorded", name);
+
+      // A third refusal in a row is the answer, as a refusal that enters nothing.
+      limited = 3;
+      call(2, ten.slice(1, 2));
+      const third = await answered(t, h, 2);
+      assert.deepEqual(
+        third.answer.result,
+        {
+          content: [
+            {
+              type: "text",
+              text: `Nothing was entered: the bridge reads each market's title and first side from Hyperodds to sign them with the forecast, and reading outcome 42401 failed: ${why[name]}`,
+            },
+          ],
+          isError: true,
+        },
+        name,
+      );
+    }
+  });
+
+  test("reads the names of 50 markets within the server's rate limit, and leaves room to send them", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
     const server = standIn();
+    // The limit the README gives: 5 requests a second, in bursts of up to 30.
+    let tokens = 30;
+    let at = Date.now();
+    let limited = 0;
     const h = harness(
-      (body) =>
-        isRead(body) && limited-- > 0
-          ? json({ jsonrpc: "2.0", id: body.id, error: { code: -32028, message: "Too many requests." } }, 429)
-          : json(server.answer(body)),
+      (body) => {
+        tokens = Math.min(30, tokens + ((Date.now() - at) / 1000) * 5);
+        at = Date.now();
+        if (tokens < 1) {
+          limited++;
+          return new Response("Too Many Requests", {
+            status: 429,
+            headers: { "content-type": "text/plain" },
+          });
+        }
+        tokens--;
+        return json(server.answer(body));
+      },
       undefined,
       "Hyperodds",
-      { keys: { env: KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} } },
+      {
+        keys: { env: KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+        clock: () => Date.now(),
+      },
     );
-    await h.send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "odds_forecast", arguments: { forecasts: ten.slice(0, 1) } },
-    });
-    assert.equal(h.reads.length, 3);
-    assert.equal(h.out[0].result.structuredContent.status, "recorded");
+    const fifty = Array.from({ length: 50 }, (_, i) => ({ outcome: 70000 + i, probabilityBps: 5000 + i }));
+    h.bridge.receive(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "odds_forecast", arguments: { forecasts: fifty } },
+      }),
+    );
+    const { ms, answer } = await answered(t, h, 1);
+    assert.equal(answer.result.structuredContent.status, "recorded");
+    assert.equal(server.recorded.length, 50);
+    assert.equal(limited, 0);
+    // 25 at once, then one each fifth of a second, signed in the order asked for.
+    assert.equal(h.reads.length, 50);
+    assert.ok(ms >= 4_900 && ms <= 5_200, String(ms));
+    assert.deepEqual(
+      h.sent[0].body.params.arguments.signed.message.forecasts.map((f) => [f.outcome, f.probabilityBps]),
+      fifty.map((f) => [f.outcome, f.probabilityBps]),
+    );
+  });
 
-    // A third refusal in a row is the answer.
-    limited = 3;
-    await h.send({
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: { name: "odds_forecast", arguments: { forecasts: ten.slice(1, 2) } },
-    });
-    assert.match(h.out[1].result.content[0].text, /reading outcome 42401 failed: Too many requests\.$/);
+  test("a read that gets no answer before signing is a refusal that enters nothing", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const failures = {
+      503: [
+        () =>
+          new Response("<html>maintenance</html>", { status: 503, headers: { "content-type": "text/html" } }),
+        "Hyperodds replied HTTP 503 with no JSON-RPC response.",
+      ],
+      dropped: [
+        () => {
+          throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+        },
+        "The connection to Hyperodds dropped before an answer came (ECONNRESET).",
+      ],
+      timeout: [() => new Promise(() => {}), "Hyperodds did not answer within 30 seconds."],
+    };
+    for (const [name, [fail, why]] of Object.entries(failures)) {
+      const server = standIn();
+      let failing = true;
+      const h = harness(
+        (body) =>
+          isRead(body) && failing && body.params.arguments.outcome === 42401
+            ? fail()
+            : json(server.answer(body)),
+        undefined,
+        "Hyperodds",
+        {
+          keys: { env: KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+          clock: () => Date.now(),
+          forecastLimit: 2,
+        },
+      );
+      const call = (id) =>
+        h.bridge.receive(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name: "odds_forecast", arguments: { forecasts: ten.slice(0, 2) } },
+          }),
+        );
+      call(1);
+      const { answer } = await answered(t, h, 1);
+      assert.deepEqual(
+        answer.result,
+        {
+          content: [
+            {
+              type: "text",
+              text: `Nothing was entered: the bridge reads each market's title and first side from Hyperodds to sign them with the forecast, and reading outcome 42401 failed: ${why}`,
+            },
+          ],
+          isError: true,
+        },
+        name,
+      );
+      assert.equal(h.sent.length, 0, name);
+      // The refused call gave its place under the session limit back.
+      failing = false;
+      call(2);
+      assert.equal((await answered(t, h, 2)).answer.result.structuredContent.status, "recorded", name);
+    }
   });
 
   test("counts a limit of one forecast in the singular", async () => {

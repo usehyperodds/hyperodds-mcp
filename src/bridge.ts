@@ -8,7 +8,6 @@
  */
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import {
   checkEquityArguments,
   type EquityEntry,
@@ -230,12 +229,57 @@ function ownRecord(name: unknown, args: unknown): boolean {
 
 /** A message the bridge put together itself, to be reported as is. */
 class Failure extends Error {
-  /** `refused`: an HTTP reply from the server that turned the message away. */
+  /** `refused`: an HTTP reply from the server that turned the message away, with its `status`. */
   constructor(
     message: string,
     readonly refused = false,
+    readonly status?: number,
   ) {
     super(message);
+  }
+}
+
+/** Hyperodds' rate limit for every request: this many a second, in bursts of up to BURST. */
+const RATE = 5;
+const BURST = 30;
+/** Requests of a burst the bridge's own reads leave for the signed send and the client's calls. */
+const SPARE = 5;
+/** Reads of market names out at once for one call; the rate limit paces them as well. */
+const READERS = 4;
+
+/**
+ * The server's rate limit as this bridge has spent it: refilled at RATE a second up to BURST, and
+ * taken one at a time by every message the bridge posts.
+ */
+class Pace {
+  private tokens = BURST;
+  private at: number;
+
+  constructor(private readonly clock: () => number) {
+    this.at = clock();
+  }
+
+  /** Takes one, if any is left: the server spends none on a request it refuses. */
+  take(): void {
+    this.tokens = Math.max(0, this.refill() - 1);
+  }
+
+  /** How long until a request can go and leave `spare` for others. */
+  wait(spare: number): number {
+    return Math.max(0, ((spare + 1 - this.refill()) / RATE) * 1000);
+  }
+
+  /** The server refused a request for its rate, so none is left. */
+  empty(): void {
+    this.refill();
+    this.tokens = 0;
+  }
+
+  private refill(): number {
+    const now = this.clock();
+    this.tokens = Math.min(BURST, this.tokens + ((now - this.at) / 1000) * RATE);
+    this.at = now;
+    return this.tokens;
   }
 }
 
@@ -259,6 +303,8 @@ export class Bridge {
   private readonly times?: SignedTimes;
   /** Forecasts signed this session, and those signed and still out. */
   private signed = 0;
+  /** The last signed send on each forecaster's outcome, until it is settled. */
+  private readonly sending = new Map<string, Promise<unknown>>();
   /** Whether the client can show the person a form, to confirm forecasts before they are signed. */
   private confirms = false;
   /** The bridge's own requests to the client, by id. */
@@ -268,6 +314,7 @@ export class Bridge {
   private ended = false;
   /** The bridge's own reads from the server, for the names a forecast signs. */
   private reads = 0;
+  private readonly pace: Pace;
 
   constructor(private readonly opts: BridgeOptions) {
     this.timeoutMs = opts.timeoutMs ?? 30_000;
@@ -275,6 +322,7 @@ export class Bridge {
     this.callMs = opts.callMs ?? 55_000;
     this.clock = opts.clock ?? (() => performance.now());
     this.fetch = opts.fetch ?? fetch;
+    this.pace = new Pace(this.clock);
     const { keys } = opts;
     if (keys)
       this.times = new SignedTimes(
@@ -435,15 +483,25 @@ export class Bridge {
     this.signed++;
     let mayBeRecorded = false;
     try {
-      const readId = `hyperodds-mcp-read-${++this.reads}`;
-      const response = await this.send(
-        { ...withArguments(msg, { ...entry, forecaster: signer.address }), id: readId },
-        readId,
-        call,
-        { by: call.deadline - SEND_MS },
-      );
+      const failed = (why: string) =>
+        this.refuse(
+          id,
+          `Nothing was entered: the bridge gets a draft of the equity forecast from ${this.opts.label} to check and sign, and getting it failed: ${why}`,
+        );
+      let response: Message | null;
+      try {
+        response = await this.read(
+          withArguments(msg, { ...entry, forecaster: signer.address }),
+          call,
+          call.deadline - SEND_MS,
+        );
+      } catch (error) {
+        if (call.signal.aborted) throw error;
+        return failed(failureText(error, this.opts));
+      }
       if (!response) return toolError(id, "Nothing was entered: no equity draft was returned.");
-      if (response.error || response.result?.isError) return { ...response, id };
+      if (isRecord(response.error)) return failed(errorText(response.error.message));
+      if (response.result?.isError) return { ...response, id };
       const draft = response.result?.structuredContent;
       if (isRecord(draft) && draft.status === "refused") return { ...response, id };
       let signable: ReturnType<typeof equityMessage>;
@@ -548,18 +606,31 @@ export class Bridge {
     let decision: Decision = "declined";
     try {
       named = await this.names(entries, call);
-      if (typeof named !== "string") {
-        const answer = this.confirms ? await this.confirm(named, signer.address, call) : "accepted";
-        // Nothing is signed for a call the client gave up on, or with too little time left to send it.
-        call.signal.throwIfAborted();
-        decision = answer === "accepted" && this.left(call.deadline) < SEND_MS ? "late" : answer;
-      }
+      if (typeof named !== "string")
+        decision = this.confirms ? await this.confirm(named, signer.address, call) : "accepted";
     } finally {
       if (decision !== "accepted") this.signed -= entries.length;
     }
     if (typeof named === "string") return toolError(id, named);
     if (decision !== "accepted") return toolError(id, unconfirmed(decision, theseForecasts(entries.length)));
-    return this.sign(msg, id, named, signer, call);
+    const ready = named;
+    return this.inTurn(signer.address, entries, () => this.sign(msg, id, ready, signer, call));
+  }
+
+  /**
+   * Runs `send` once the signed sends still out on any of these outcomes are settled. Sent side by
+   * side, the one signed later could reach Hyperodds first, and it would refuse the other as out of
+   * order.
+   */
+  private async inTurn<T>(forecaster: string, entries: Entry[], send: () => Promise<T>): Promise<T> {
+    const keys = entries.map((e) => `${forecaster} ${e.outcome}`);
+    const turn = Promise.allSettled(keys.map((k) => this.sending.get(k))).then(send);
+    for (const k of keys) this.sending.set(k, turn);
+    try {
+      return await turn;
+    } finally {
+      for (const k of keys) if (this.sending.get(k) === turn) this.sending.delete(k);
+    }
   }
 
   /** What is left of the call's time before `by`, on the bridge's clock. */
@@ -584,46 +655,92 @@ export class Bridge {
   /**
    * Each forecast's market title and first side, which the message signs, from the server's
    * odds_fair for its outcome: the server refuses a forecast whose names aren't the market's. Read
-   * one at a time, inside the server's burst limit. A string is the refusal when a read fails.
+   * READERS at a time, paced inside the server's rate limit. A string is the refusal when a read
+   * fails, and the reads still out stop.
    */
   private async names(entries: Entry[], call: Call): Promise<Named[] | string> {
+    const stop = new AbortController();
+    const reading = { ...call, signal: AbortSignal.any([call.signal, stop.signal]) };
     const named: Named[] = [];
-    for (const { outcome, probabilityBps } of entries) {
-      const names = await this.marketNames(outcome, call);
-      if (typeof names === "string") return names;
-      named.push({ outcome, ...names, probabilityBps });
+    let failure: string | undefined;
+    let next = 0;
+    const reader = async () => {
+      while (failure === undefined && next < entries.length) {
+        const i = next++;
+        const { outcome, probabilityBps } = entries[i]!;
+        const names = await this.marketNames(outcome, reading);
+        if (typeof names !== "string") named[i] = { outcome, ...names, probabilityBps };
+        else {
+          failure ??= names;
+          stop.abort();
+        }
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(READERS, entries.length) }, reader));
+    } catch (error) {
+      // Reads stopped by another's failure throw, and that failure is the answer.
+      if (failure === undefined || call.signal.aborted) throw error;
     }
-    return named;
+    return failure ?? named;
   }
 
   private async marketNames(outcome: number, call: Call): Promise<Names | string> {
     const failed = (why: string) =>
       `Nothing was entered: the bridge reads each market's title and first side from ${this.opts.label} to sign them with the forecast, and reading outcome ${outcome} failed: ${why}`;
-    // Reads leave the call the time to sign and send.
-    const by = call.deadline - SEND_MS;
-    for (let tries = 1; ; tries++) {
-      if (this.left(by) <= 0) return failed(NO_TIME);
-      const id = `hyperodds-mcp-read-${++this.reads}`;
-      const answer = await this.send(
-        { jsonrpc: "2.0", id, method: "tools/call", params: { name: "odds_fair", arguments: { outcome } } },
-        id,
+    let answer: Message | null;
+    try {
+      // Reads leave the call the time to sign and send.
+      answer = await this.read(
+        { jsonrpc: "2.0", method: "tools/call", params: { name: "odds_fair", arguments: { outcome } } },
         call,
-        { by },
+        call.deadline - SEND_MS,
       );
-      const error = isRecord(answer?.error) ? answer.error : undefined;
-      if (error?.code === RATE_LIMITED && tries < 3) {
-        await delay(Math.min(1000, Math.max(0, this.left(by))), undefined, { signal: call.signal });
+    } catch (error) {
+      if (call.signal.aborted) throw error;
+      return failed(failureText(error, this.opts));
+    }
+    const error = isRecord(answer?.error) ? answer.error : undefined;
+    if (error) return failed(errorText(error.message));
+    const result = answer?.result;
+    if (result?.isError) return failed(errorText(firstText(result.content)));
+    return namesFrom(result?.structuredContent, outcome) ?? failed("the answer named no such market.");
+  }
+
+  /**
+   * One of the bridge's own reads before signing, paced to leave SPARE requests of the server's
+   * rate limit, and sent again when the server refuses it for the rate, three times at most, all by
+   * `by`. Throws a Failure when it gets no answer.
+   */
+  private async read(msg: Message, call: Call, by: number): Promise<Message | null> {
+    for (let tries = 1; ; tries++) {
+      for (let wait = this.pace.wait(SPARE); wait > 0; wait = this.pace.wait(SPARE)) {
+        if (wait >= this.left(by)) throw new Failure(NO_TIME);
+        await pause(wait, call.signal);
+      }
+      if (this.left(by) <= 0) throw new Failure(NO_TIME);
+      const id = `hyperodds-mcp-read-${++this.reads}`;
+      let answer: Message | null;
+      try {
+        answer = await this.send({ ...msg, id }, id, call, { by });
+      } catch (error) {
+        if (tries === 3 || !(error instanceof Failure) || error.status !== 429) throw error;
+        this.pace.empty();
         continue;
       }
-      if (error) return failed(errorText(error.message));
-      const result = answer?.result;
-      if (result?.isError) return failed(errorText(firstText(result.content)));
-      return namesFrom(result?.structuredContent, outcome) ?? failed("the answer named no such market.");
+      if (tries === 3 || !isRecord(answer?.error) || answer.error.code !== RATE_LIMITED) return answer;
+      this.pace.empty();
     }
   }
 
   /** Signs the forecasts and sends them. A refusal gives back their place under the session limit. */
   private async sign(msg: Message, id: Id, entries: Named[], signer: Signer, call: Call) {
+    // Nothing is signed for a call the client gave up on, or with too little time left to send it.
+    if (call.signal.aborted || this.left(call.deadline) < SEND_MS) {
+      this.signed -= entries.length;
+      call.signal.throwIfAborted();
+      return toolError(id, unconfirmed("late", theseForecasts(entries.length)));
+    }
     const nowMs = (this.opts.now ?? Date.now)();
     const outcomes = entries.map((e) => e.outcome);
     const times = this.times!;
@@ -846,6 +963,7 @@ export class Bridge {
     signal: AbortSignal,
     onHeaders?: (headers: Headers) => void,
   ): Promise<Message | null> {
+    this.pace.take();
     const res = await this.fetch(this.opts.url, {
       method: "POST",
       headers: this.headers(),
@@ -858,7 +976,7 @@ export class Bridge {
     const { label } = this.opts;
     const redirect = res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
     const refused = redirect || (res.status >= 300 && !GATEWAY_LOST.has(res.status));
-    const fail = (why: string) => new Failure(`${label} ${why}`, refused);
+    const fail = (why: string) => new Failure(`${label} ${why}`, refused, res.status);
     if (redirect) {
       await res.body?.cancel();
       throw fail(`replied HTTP ${res.status}, a redirect, which the bridge does not follow.`);
@@ -1081,6 +1199,25 @@ function retryAfter(header: string | null, nowMs: number): string | undefined {
   const value = header.trim();
   const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - nowMs) / 1000);
   return seconds > 0 ? duration(seconds) : undefined;
+}
+
+/**
+ * Resolves after `ms`, or rejects with the signal's reason once it aborts. On the global timers,
+ * which tests can mock, where those of node:timers/promises can't be.
+ */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done, fail) => {
+    if (signal.aborted) return fail(signal.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      fail(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      done();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
 }
 
 /** A server's error text in a sentence of the bridge's, on one line and at most 300 characters. */

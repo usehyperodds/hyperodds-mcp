@@ -152,7 +152,8 @@ Each message from the client goes out as one HTTPS request, and its response com
 The bridge never follows a redirect: a reply that redirects is an error, so no message moves to
 plain http or another server. For a forecast, the bridge first reads each market's title and first
 side with `odds_fair`, then uses your forecaster key to sign the forecasts your agent asked for with
-those names, and sends them in the request your agent made. It builds the signed message itself and
+those names, and sends them in the request your agent made. If a read fails, nothing is signed, and
+the answer is a tool error that says which market and why. It builds the signed message itself and
 never signs typed data a server sends it. The bridge keeps only your forecaster key, the time it
 last signed on each market, the protocol version and capabilities your client reported, and a count
 of forecasts signed since.
@@ -336,7 +337,9 @@ link for that wallet. Any other call the bridge can't sign, such as one with no 
 Each IP address gets 1,000 calls to the market tools a day, reset at 00:00 UTC; the forecast tools
 don't count toward it, but the `odds_fair` read the bridge makes for each market before it signs
 does. Every request, tool call or not, also counts toward a rate limit of 5 a
-second, with bursts of up to 30. Forecasts have limits of their own: each forecaster can make 10
+second, with bursts of up to 30. The bridge reads markets four at a time, paced to stay inside that
+limit with room for the forecast itself, so a forecast of 50 markets takes about 5 seconds; a read
+refused for the rate goes again, three times at most. Forecasts have limits of their own: each forecaster can make 10
 forecast calls a minute and enter 1,000 forecasts a day, and an IP address 2,000 a day. With signing
 off, an IP address can ask for 600 sign links an hour. Past any limit, the server answers with an
 error that names it.
