@@ -184,7 +184,7 @@ export class SignedTimes {
       }
       const kept: Record<string, number> = {};
       for (const [o, t] of Object.entries(times))
-        if (typeof t === "number" && Number.isSafeInteger(t)) kept[o] = t;
+        if (/^\d+$/.test(o) && typeof t === "number" && Number.isSafeInteger(t) && t >= 0) kept[o] = t;
         else dropped = true;
       sent[who] = kept;
     }

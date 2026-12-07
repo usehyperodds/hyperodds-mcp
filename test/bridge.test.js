@@ -913,6 +913,16 @@ describe("forecasts signed on this computer", () => {
         writeFileSync(file, JSON.stringify({ [TEST_ADDRESS]: times, other: [1] }), { mode: 0o600 });
         return /forecast-times\.json holds entries that are not forecast times, so the bridge ignores them and saves the file without them\.$/;
       },
+      // A market that is not an outcome id, or a time before 1970, is no forecast time either.
+      notTimes: (file) => {
+        const times = {
+          market: frozen / 1000 - 5,
+          [ten[1].outcome]: -5,
+          [ten[2].outcome]: frozen / 1000 - 5,
+        };
+        writeFileSync(file, JSON.stringify({ [TEST_ADDRESS]: times }), { mode: 0o600 });
+        return /forecast-times\.json holds entries that are not forecast times, so the bridge ignores them and saves the file without them\.$/;
+      },
     };
     for (const [name, plant] of Object.entries(cases)) {
       const h = signing({ now: () => frozen }, { env: KEY }, { now: () => frozen });
@@ -927,6 +937,10 @@ describe("forecasts signed on this computer", () => {
       // Saved in its place as a file of its own.
       assert.ok(lstatSync(file).isFile(), name);
       assert.equal(statSync(file).mode & 0o777, 0o600, name);
+      if (name === "notTimes")
+        assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
+          [TEST_ADDRESS]: { [ten[0].outcome]: frozen / 1000, [ten[2].outcome]: frozen / 1000 - 5 },
+        });
     }
   });
 
