@@ -61,8 +61,9 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   response".
 - An answer from the server to a request the bridge didn't send is dropped and named in the server
   log. It went on to the client, which could take it for the answer to another of its requests.
-- Every refusal of a forecast starts with "Nothing was entered", an HTTP refusal such as a 429 and a
-  key or folder the bridge won't use among them. The refusal at the session limit reads the same for
+- Every refusal the bridge makes of a forecast starts with "Nothing was entered", an HTTP refusal
+  such as a 429, a key or folder the bridge won't use, and arguments it won't sign among them. A
+  refusal from Hyperodds itself comes as Hyperodds wrote it. The refusal at the session limit reads the same for
   `odds_forecast` and `odds_equity_forecast`.
 - With the key in `HYPERODDS_FORECAST_KEY` or in a key file elsewhere, errors about the default
   folder call it the folder that holds forecast-times.json, all it holds then. They called it the
@@ -155,8 +156,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   error that starts with "Nothing was entered" and says why: a 429 or a 503, a dropped connection or
   a timeout. It was a JSON-RPC error.
 - A call that names one market twice is refused before any market is read or the person is asked
-  to confirm, with Hyperodds' `duplicate_outcome` code and wording. The person no longer confirms
-  a call the server then refuses.
+  to confirm, with Hyperodds' `duplicate_outcome` code and wording after "Nothing was entered". The
+  person no longer confirms a call the server then refuses.
 - Equity forecasts on research terms this version doesn't know, such as a new symbol or a new
   rules or model version, are still refused, now with an error that says to update
   `@hyperodds/mcp` in place of a generic mismatch.

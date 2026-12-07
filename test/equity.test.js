@@ -278,6 +278,7 @@ test("malformed arguments are refused before a key is created, and never sent fo
     h.out.map((m) => m.result.isError),
     shapes.map(() => true),
   );
+  for (const m of h.out) assert.match(m.result.content[0].text, /^Nothing was entered\. \S/);
   assert.ok(!existsSync(join(work, "unused")));
   // Forecasts signed elsewhere still go on as they are.
   await h.send(call({ signed: { type: "EquityForecast" } }, 9));

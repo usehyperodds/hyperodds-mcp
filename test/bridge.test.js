@@ -700,22 +700,22 @@ describe("forecasts signed on this computer", () => {
         [
           true,
           { status: "refused", code: "invalid_request", entries: [] },
-          "Each forecast takes an outcome id and a probabilityBps, a whole number from 1 to 9999.",
+          `Nothing was entered. Each forecast takes an outcome id and a probabilityBps, a whole number from 1 to 9999.`,
         ],
         [
           true,
           { status: "refused", code: "batch_size", entries: [] },
-          "Send from 1 to 50 forecasts at a time.",
+          `Nothing was entered. Send from 1 to 50 forecasts at a time.`,
         ],
         [
           true,
           { status: "refused", code: "batch_size", entries: [] },
-          "Send from 1 to 50 forecasts at a time.",
+          `Nothing was entered. Send from 1 to 50 forecasts at a time.`,
         ],
         [
           true,
           { status: "refused", code: "duplicate_outcome", entries: [] },
-          `Outcome ${ten[0].outcome} appears twice. Send each outcome once.`,
+          `Nothing was entered. Outcome ${ten[0].outcome} appears twice. Send each outcome once.`,
         ],
       ],
     );
@@ -738,17 +738,17 @@ describe("forecasts signed on this computer", () => {
         [
           true,
           { status: "refused", code: "invalid_request", entries: [] },
-          "Each forecast takes only an outcome id and a probabilityBps, not side.",
+          `Nothing was entered. Each forecast takes only an outcome id and a probabilityBps, not side.`,
         ],
         [
           true,
           { status: "refused", code: "invalid_request", entries: [] },
-          "odds_forecast takes signed, or forecasts with an optional forecaster, not forecastr.",
+          `Nothing was entered. odds_forecast takes signed, or forecasts with an optional forecaster, not forecastr.`,
         ],
         [
           true,
           { status: "refused", code: "invalid_request", entries: [] },
-          "odds_forecast takes signed, or forecasts with an optional forecaster, not sort, note.",
+          `Nothing was entered. odds_forecast takes signed, or forecasts with an optional forecaster, not sort, note.`,
         ],
       ],
     );
@@ -778,7 +778,11 @@ describe("forecasts signed on this computer", () => {
     assert.equal(existsSync(h.path), false);
     assert.deepEqual(
       h.out.map(({ result }) => [result.isError, result.structuredContent, result.content[0].text]),
-      calls.map(([, text]) => [true, { status: "refused", code: "invalid_request", entries: [] }, text]),
+      calls.map(([, text]) => [
+        true,
+        { status: "refused", code: "invalid_request", entries: [] },
+        `Nothing was entered. ${text}`,
+      ]),
     );
   });
 
@@ -1549,7 +1553,7 @@ describe("forecasts signed on this computer", () => {
     await h.call(2, "odds_forecast", { signed: null });
     assert.equal(
       h.out[1].result.content[0].text,
-      "odds_forecast takes signed, or forecasts with an optional forecaster; this call has neither.",
+      "Nothing was entered. odds_forecast takes signed, or forecasts with an optional forecaster; this call has neither.",
     );
     assert.equal(h.sent.length, 1);
   });

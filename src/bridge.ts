@@ -465,7 +465,7 @@ export class Bridge {
       entry = checkEquityArguments(args);
     } catch (error) {
       if (!(error instanceof EntryError)) throw error;
-      return toolError(id, error.message);
+      return toolError(id, nothingEntered(error.message));
     }
     let signer: Signer | null;
     try {
@@ -584,7 +584,7 @@ export class Bridge {
       entries = checkEntries(args.forecasts);
     } catch (error) {
       if (!(error instanceof EntryError)) throw error;
-      return toolError(id, error.message, error.code);
+      return toolError(id, nothingEntered(error.message), error.code);
     }
     let signer: Signer | null;
     try {

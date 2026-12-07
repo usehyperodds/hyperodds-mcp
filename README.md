@@ -209,9 +209,13 @@ signature holds on Hyperodds' mainnet record only. If you forecast a market agai
 signed latest is the one scored; earlier ones stay in the record. The bridge signs each forecast at
 least a second after its last one on the same market, so a quick revision still counts. It keeps
 those times in `forecast-times.json`, in the folder of the key it makes, whichever key it signs
-with, and in memory until it exits, so revisions stay in order when the file can't be saved. Hyperodds takes no forecast signed more than 2 minutes ahead of its clock, so when this
-computer's clock is 2 minutes or more behind the last forecast on a market, as after the clock
-steps back, the bridge refuses the next one there and says by how much. Wait, or correct the clock.
+with, and in memory until it exits, so revisions stay in order when the file can't be saved.
+Hyperodds takes no forecast signed more than 2 minutes ahead of its clock, so when this computer's
+clock is 2 minutes or more behind the last forecast on a market, as after the clock steps back, the
+bridge refuses the next one there and says by how much. Wait, or correct the clock.
+
+When the bridge refuses a forecast itself, for its arguments, its key, the time or a failed read,
+the error starts with "Nothing was entered". A refusal from Hyperodds comes as Hyperodds wrote it.
 
 If the answer to a signed forecast from `odds_forecast` or `odds_equity_forecast` is lost on the
 way, to a dropped connection or a timeout, the bridge sends the same signed message once more, and
@@ -223,8 +227,9 @@ client waits for a call. Reading the markets or the equity draft, your confirmat
 all count toward that time. The reads and the confirmation end in time to leave the send at least
 10 seconds; with less left, the bridge signs nothing and says so. A lost answer is sent again only
 with 3 seconds or more left. If the answers are lost, the bridge says the forecast may already be
-recorded and where to check before you enter it again, and counts it toward the session limit. Any other HTTP error is Hyperodds' answer: the bridge reports it, with
-the wait Hyperodds asks for in a 429, and sends nothing again. The record itself pays no prizes.
+recorded and where to check before you enter it again, and counts it toward the session limit. Any
+other HTTP error is Hyperodds' answer: the bridge reports it, with the wait Hyperodds asks for in a
+429, and sends nothing again. The record itself pays no prizes.
 
 ### Equity research forecasts
 
