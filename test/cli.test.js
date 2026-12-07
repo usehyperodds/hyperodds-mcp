@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -380,21 +389,37 @@ describe("hyperodds-mcp", () => {
         /^Signed on this computer by forecaster 0x[0-9a-f]{40}\. Each forecast appears in its public record after its market's cutoff\.$/,
       );
       assert.match(
-        await line({ HYPERODDS_SITE_URL: "http://localhost:3291/ignored/path" }),
-        /Its public record is http:\/\/localhost:3291\/forecasts\/0x[0-9a-f]{40}, where/,
+        await line({ HYPERODDS_SITE_URL: "http://localhost:3291/hyperodds/site" }),
+        /Its public record is http:\/\/localhost:3291\/hyperodds\/site\/forecasts\/0x[0-9a-f]{40}, where/,
       );
       for (const bad of ["not a url", "ftp://example.com", "https://user:s3cret@example.com"]) {
         const r = await run("", { HYPERODDS_SITE_URL: bad });
         assert.equal(r.code, 0, bad);
-        assert.match(r.stderr, /^hyperodds-mcp: HYPERODDS_SITE_URL /, bad);
+        assert.match(
+          r.stderr,
+          /^hyperodds-mcp: HYPERODDS_SITE_URL .+ Answers link no forecast record until that is fixed\.\n$/,
+          bad,
+        );
         assert.ok(!r.stderr.includes(bad) && !r.stderr.includes("s3cret"), bad);
       }
       // Its links go in answers, so plain http is for a site on this computer only, as for the server.
-      const plain = await run("", { HYPERODDS_SITE_URL: "http://usehyperodds.example" });
+      // One the bridge can't use costs the link, said once at startup, and never the forecast.
+      const plain = await session(
+        { ...env, HYPERODDS_SITE_URL: "http://usehyperodds.example" },
+        [forecast(1, { forecasts }), forecast(2, { forecasts })],
+        2,
+      );
       assert.equal(
         plain.stderr,
-        "hyperodds-mcp: HYPERODDS_SITE_URL must be https unless the site is on this computer (localhost, 127.x.x.x or [::1]). The bridge refuses forecasts until that is fixed; the market tools work as usual.\n",
+        "hyperodds-mcp: HYPERODDS_SITE_URL must be https unless the site is on this computer (localhost, 127.x.x.x or [::1]). Answers link no forecast record until that is fixed.\n",
       );
+      for (const id of [1, 2]) {
+        assert.equal(plain.answers[id].result.structuredContent.status, "recorded");
+        assert.match(
+          plain.answers[id].result.content[1].text,
+          /Each forecast appears in its public record after its market's cutoff\.$/,
+        );
+      }
     });
 
     test("are signed with the key in HYPERODDS_FORECAST_KEY_FILE, which must be an absolute path", async (t) => {
@@ -466,6 +491,40 @@ describe("hyperodds-mcp", () => {
       assert.equal(server.recorded.length, 0);
     });
 
+    test("name a key file they can't be signed with at startup, and check it again for each forecast", {
+      skip: process.platform === "win32",
+    }, async () => {
+      const home = mkdtempSync(join(config, "badfile-"));
+      const file = join(home, "mine.key");
+      const startup = async (more = {}) =>
+        (await run("", { XDG_CONFIG_HOME: home, HYPERODDS_FORECAST_KEY_FILE: file, ...more })).stderr;
+      const refuses = " The bridge refuses forecasts until that is fixed, and checks again on each one.\n";
+      assert.equal(
+        await startup(),
+        `hyperodds-mcp: ${file}, the file HYPERODDS_FORECAST_KEY_FILE names, does not exist, so the bridge won't sign. Put the forecaster key there, or unset the variable to use the key the bridge makes.${refuses}`,
+      );
+      writeFileSync(file, `${KEY}\n`, { mode: 0o644 });
+      assert.equal(
+        await startup(),
+        `hyperodds-mcp: Other users of this computer can read or change ${file}, the forecaster key, so the bridge won't sign with it. Run: chmod 600 "${file}"${refuses}`,
+      );
+      chmodSync(file, 0o600);
+      assert.equal(await startup(), "");
+      writeFileSync(file, `0x${"5a".repeat(32)}\n`);
+      assert.match(await startup(), /mine\.key holds a publicly known key, .+ checks again on each one\.\n$/);
+      // The key the bridge makes, too, and nothing when there is none yet.
+      const made = join(home, "hyperodds", "forecaster.key");
+      assert.equal(await startup({ HYPERODDS_FORECAST_KEY_FILE: "" }), "");
+      mkdirSync(dirname(made), { mode: 0o700 });
+      writeFileSync(made, `${KEY}\n`, { mode: 0o640 });
+      assert.match(
+        await startup({ HYPERODDS_FORECAST_KEY_FILE: "" }),
+        /^hyperodds-mcp: Other users of this computer can read or change .+forecaster\.key/,
+      );
+      // With signing off, no key is read.
+      assert.equal(await startup({ HYPERODDS_FORECAST_SIGNING: "off" }), "");
+    });
+
     test("stop at HYPERODDS_FORECAST_LIMIT in a session", async (t) => {
       const server = standIn();
       const { url, close } = await serve(server);
@@ -489,21 +548,36 @@ describe("hyperodds-mcp", () => {
       const { url, close } = await serve(server);
       t.after(close);
       const home = mkdtempSync(join(config, "off-"));
-      // No key is read, so no key setting stands in the way of a sign link.
-      for (const keys of [
+      // Nothing is signed, so no setting for keys, links or the session limit stands in the way of
+      // a sign link, and a record read without an address goes to the server, which needs one.
+      for (const settings of [
         {},
         { HYPERODDS_FORECAST_KEY_FILE: "mine.key" },
         { HYPERODDS_FORECAST_KEY: "not a key" },
         { HYPERODDS_FORECAST_KEY_FILE: "mine.key", HYPERODDS_FORECAST_KEY: KEY },
+        { HYPERODDS_SITE_URL: "ftp://example.com" },
+        { HYPERODDS_SITE_URL: "http://example.com" },
+        { HYPERODDS_FORECAST_LIMIT: "0" },
+        { HYPERODDS_FORECAST_LIMIT: "abc" },
+        { HYPERODDS_FORECAST_LIMIT: "1000000" },
       ]) {
         const r = await session(
-          { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: home, HYPERODDS_FORECAST_SIGNING: "off", ...keys },
-          [forecast(1, { forecasts })],
-          1,
+          { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: home, HYPERODDS_FORECAST_SIGNING: "off", ...settings },
+          [
+            forecast(1, { forecasts }),
+            {
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: { name: "odds_forecast_record", arguments: {} },
+            },
+          ],
+          2,
         );
-        const name = JSON.stringify(keys);
+        const name = JSON.stringify(settings);
         assert.equal(r.answers[1].result.structuredContent.status, "draft", name);
         assert.equal(r.answers[1].result.structuredContent.forecaster, null, name);
+        assert.deepEqual(r.answers[2].error, { code: -32602, message: "address: Required" }, name);
         assert.equal(r.stderr, "", name);
       }
       assert.equal(existsSync(join(home, "hyperodds")), false);

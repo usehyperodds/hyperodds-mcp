@@ -23,7 +23,7 @@ Polymarket, Kalshi or other third parties belong with them.
 ## The forecaster key
 
 The bridge keeps the forecaster key in `~/.config/hyperodds/forecaster.key` on macOS and Linux
-(`$XDG_CONFIG_HOME/hyperodds/forecaster.key` when it is set), and in
+(`$XDG_CONFIG_HOME/hyperodds/forecaster.key` when it is set to an absolute path), and in
 `%APPDATA%\hyperodds\forecaster.key` on Windows. It makes the file with mode 600, in a folder with
 mode 700. When the folder is missing, the bridge makes it and any missing folder above it, such as
 `~/.config` or the folder `$XDG_CONFIG_HOME` names, each with mode 700.
@@ -37,17 +37,21 @@ FIFO, checks the open file before it reads the key from it, and refuses the key,
 - the file has more than one hard link;
 - the `hyperodds` folder belongs to another user, or its group or other users can write to it.
 
+It names the problem in the log at startup, and checks the file again before every forecast, so a
+fixed file needs no restart.
+
 The folder checks run before the bridge makes a key as well, so it makes none through a link or in
 a folder others control. Folders above the config folder are not checked, since system folders are
 often links themselves, like `/var` on macOS and `/home` on Fedora Silverblue.
 
-The same folder checks run before every read and save of `forecast-times.json`, the file beside
-the key that holds the time of the last forecast signed on each market, whichever way the key is
-given. The bridge reads that file only if it is a regular file of at most 1 MB, opened without
-following a link, and saves it under a new name that it then renames into place, so a link there
-is replaced, never written through. The bridge never signs a time more than 2 minutes ahead of
-this computer's clock. When the last time on a market is that far ahead or more, it refuses
-forecasts there and says how far the clock is behind.
+The same folder checks run before every read and save of `forecast-times.json`, the file beside the
+key that holds the time of the last forecast signed on each market, whichever way the key is given.
+The bridge reads that file only if it is a regular file of at most 1 MB, opened without following a
+link, and saves it under a new name that it then renames into place, so a link there is replaced,
+never written through. A file it ignores, or one that is not valid JSON or holds entries that are
+not times, is named in the log once and replaced on the next save. The bridge never signs a time
+more than 2 minutes ahead of this computer's clock. When the last time on a market is that far ahead
+or more, it refuses forecasts there and says how far the clock is behind.
 
 On Windows, the bridge makes none of these checks, and the key relies on the permissions of
 `%APPDATA%`, which the computer's administrators can read.
@@ -68,9 +72,10 @@ key in `HYPERODDS_FORECAST_KEY` at startup as well, and names what is wrong with
 With signing off, it reads neither variable's key.
 
 Whichever way the key is given, the bridge refuses one that is out of range for secp256k1, or that
-anyone else could sign with: one byte repeated, a number below 2^64, or one of the 20 default
-accounts of Hardhat and Anvil. Its errors name the variable or the file, never the key. A key the
-bridge makes is random and gets none of these checks.
+anyone else could sign with: one byte repeated, a number within 2^64 of either end of the range,
+such as the curve's order minus 1, or one of the 20 default accounts of Hardhat and Anvil. Its
+errors name the variable or the file, never the key. A key the bridge makes is random and gets none
+of these checks.
 
 ## Dependency advisories
 

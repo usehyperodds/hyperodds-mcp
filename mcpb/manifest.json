@@ -164,7 +164,7 @@
     },
     {
       "name": "odds_equity_record",
-      "description": "Read durable equity contract terms, settlement evidence and forecast context after cutoff, or a forecaster's separate equity record."
+      "description": "Read durable equity contract terms, settlement evidence and forecast context after cutoff, or a forecaster's separate equity record. With signing on and no contract, address or draft, this computer's forecaster."
     },
     {
       "name": "odds_equity_leaderboard",

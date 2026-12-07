@@ -328,7 +328,11 @@ test("a bad draft releases the session slot; a recorded forecast spends it", asy
   assert.equal(h.out[1].result.structuredContent.status, "recorded");
   await h.send(call(ENTRY, 3));
   assert.equal(h.out[2].result.isError, true);
-  assert.match(h.out[2].result.content[0].text, /session limit/);
+  // In the words odds_forecast uses for the same limit.
+  assert.equal(
+    h.out[2].result.content[0].text,
+    "Nothing was entered. This bridge signs at most 1 forecast a session, and has signed 1 since your client started it. A new session starts when the client restarts the bridge; HYPERODDS_FORECAST_LIMIT sets the limit.",
+  );
 });
 
 test("a server refusal releases the session slot", async () => {
@@ -464,10 +468,132 @@ test("an HTTP refusal of the signed forecast is sent once and releases the sessi
   await h.send(call(ENTRY));
   assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 1);
   assert.deepEqual(h.out[0].result, {
-    content: [{ type: "text", text: "test replied HTTP 429, too many requests. Try again in 17 seconds." }],
+    content: [
+      {
+        type: "text",
+        text: "Nothing was entered. test replied HTTP 429, too many requests. Try again in 17 seconds.",
+      },
+    ],
     isError: true,
   });
   refuse = false;
   await h.send(call(ENTRY, 2));
   assert.equal(h.out[1].result.structuredContent.status, "recorded");
+});
+
+test("a lost answer to the signed forecast is sent again, and it is recorded once", async () => {
+  const lost = {
+    dropped: () => {
+      throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    },
+    gateway: () => new Response("bad gateway", { status: 502, headers: { "content-type": "text/plain" } }),
+  };
+  for (const [name, lose] of Object.entries(lost)) {
+    const recorded = [];
+    let losing = 1;
+    const h = harness({
+      submit: (request) => {
+        if (losing-- > 0) return lose();
+        recorded.push(request.params.arguments.signed);
+        return result({ status: "recorded", id: 1 });
+      },
+    });
+    await h.send(call(ENTRY));
+    const signed = h.sent.filter((m) => m.params.arguments?.signed);
+    assert.equal(signed.length, 2, name);
+    assert.deepEqual(signed[1], signed[0], name);
+    assert.equal(recorded.length, 1, name);
+    assert.equal(h.out[0].result.structuredContent.status, "recorded", name);
+  }
+});
+
+test("says the forecast may already be recorded when both answers are lost, and keeps its place", async () => {
+  const h = harness({
+    forecastLimit: 1,
+    submit: () => {
+      throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    },
+  });
+  await h.send(call(ENTRY));
+  assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 2);
+  assert.deepEqual(h.out[0], {
+    jsonrpc: "2.0",
+    id: 1,
+    result: {
+      content: [
+        {
+          type: "text",
+          text: "The connection to test dropped before an answer came (ECONNRESET). The bridge sent this equity forecast twice and lost both answers, so it may already be recorded. Check this computer's forecaster in odds_equity_record before entering it again.",
+        },
+      ],
+      isError: true,
+    },
+  });
+  await h.send(call(ENTRY, 2));
+  assert.match(h.out[1].result.content[0].text, /has signed 1 since your client started it/);
+});
+
+test("takes signed: null as left out", async () => {
+  const h = harness();
+  await h.send(call({ ...ENTRY, signed: null }));
+  assert.equal(h.out[0].result.structuredContent.status, "recorded");
+});
+
+test("a confirmation still open when the client closes is cancelled, and says so", async () => {
+  const h = harness();
+  await h.send({
+    jsonrpc: "2.0",
+    id: 0,
+    method: "initialize",
+    params: { capabilities: { elicitation: {} } },
+  });
+  h.bridge.receive(JSON.stringify(call(ENTRY)));
+  while (!h.out.some((m) => m.method === "elicitation/create")) await new Promise((r) => setTimeout(r, 1));
+  await h.bridge.finish();
+  assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 0);
+  assert.equal(
+    h.out.at(-1).result.content[0].text,
+    "Nothing was entered: the client closed before the person answered.",
+  );
+});
+
+test("odds_equity_record with no contract, address or draft reads this computer's forecaster", async () => {
+  const record = (args, id = 1) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: { name: "odds_equity_record", arguments: args },
+  });
+  const h = harness({
+    toolList: {
+      tools: [
+        {
+          name: "odds_equity_record",
+          description: "Read one equity record.",
+          inputSchema: { type: "object" },
+        },
+      ],
+    },
+  });
+  await h.send(record({ limit: 5 }));
+  await h.send(record({ contractId: ENTRY.contractId }, 2));
+  await h.send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "odds_equity_record" } });
+  await h.send({ jsonrpc: "2.0", id: 4, method: "tools/list" });
+  assert.deepEqual(
+    h.sent.map((m) => m.params?.arguments),
+    [{ limit: 5, address }, { contractId: ENTRY.contractId }, { address }, undefined],
+  );
+  assert.equal(
+    h.out[3].result.tools[0].description,
+    "Read one equity record. Leave out contractId, address and draft to read this computer's forecaster.",
+  );
+});
+
+test("links the equity record under the site's path", async () => {
+  const h = harness({ siteUrl: "https://example.com/base/" });
+  await h.send(call(ENTRY));
+  assert.match(
+    h.out[0].result.content.at(-1).text,
+    new RegExp(`Its record is https://example\\.com/base/equities/forecasts/${address}\\.$`),
+  );
 });

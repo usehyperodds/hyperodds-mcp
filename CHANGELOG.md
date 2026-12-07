@@ -8,18 +8,31 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 ### Changed
 
 - The bridge refuses a forecaster key that anyone else could sign with, from
-  `HYPERODDS_FORECAST_KEY` or a key file: one byte repeated, a number below 2^64, or one of the 20
-  default accounts of Hardhat and Anvil. A forecast under such an address could be anyone's. The
-  error says what to do and never shows the key.
+  `HYPERODDS_FORECAST_KEY` or a key file: one byte repeated, a number within 2^64 of either end of
+  the range of secp256k1 keys, such as the curve's order minus 1, or one of the 20 default accounts
+  of Hardhat and Anvil. A forecast under such an address could be anyone's. The error says what to
+  do and never shows the key.
 - A `HYPERODDS_FORECAST_KEY` the bridge can't sign with is named in the server log at startup, like
   any other setting it can't use, and every forecast is refused with it until it is fixed. Until
   now nothing was logged before the first forecast.
-- With signing off, the bridge reads no key, so `HYPERODDS_FORECAST_KEY` and
-  `HYPERODDS_FORECAST_KEY_FILE` are not checked. A relative key file path no longer refuses the
-  forecasts that come back as sign links.
+- A key file the bridge won't sign with, such as one that is missing, open to other users, a link,
+  over 1 KB or a known key, is named in the server log at startup too. The bridge reads the file
+  again for each forecast, so a fixed file needs no restart. Until now only a forecast named it.
+- With signing off, the bridge signs nothing, so it ignores `HYPERODDS_FORECAST_KEY`,
+  `HYPERODDS_FORECAST_KEY_FILE`, `HYPERODDS_FORECAST_LIMIT` and `HYPERODDS_SITE_URL`. A relative key
+  file path, a limit of 0 or a site over plain http no longer refuses the forecasts that come back
+  as sign links.
 - `HYPERODDS_SITE_URL` takes the same URLs as `HYPERODDS_MCP_URL`: https, or plain http only on this
   computer, and no username or password. Its links appear in answers. It took plain http to any
-  host.
+  host. With signing on, one the bridge can't use is named in the server log at startup and costs
+  only the record links; forecasts are entered as usual. It refused every forecast.
+- Record links keep the path of `HYPERODDS_SITE_URL`: with `https://example.com/base/`, a
+  forecaster's record is at `https://example.com/base/forecasts/<address>`. The bridge kept only
+  the origin.
+- With signing on, `odds_equity_record` with no contract, address or draft reads this computer's
+  forecaster, as `odds_forecast_record` with no address does.
+- With signing on, the description of `odds_forecast` says that `signed` is for forecasts signed
+  elsewhere, which the bridge passes on as they are. It no longer mentioned `signed`.
 - The answer to the forecast that makes the forecaster key names the forecaster and the file, with
   your home folder as `~`, and says to back the file up. Until now only the server log said so.
 - With signing off, both forecast tools' descriptions keep the caution to enter forecasts only when
@@ -31,13 +44,22 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   an ISO timestamp.
 - An HTTP error that comes without a JSON-RPC answer, such as a 429 or a 503, says how long
   Hyperodds asks to wait, from its `Retry-After` header.
-- When the client closes stdin, the bridge reads nothing more, lets the requests it already sent
-  finish within their usual 30 seconds and writes their answers, then exits, as the MCP SDK's own
-  servers do. A forecast still waiting for the person's confirmation is cancelled unsigned. Until
-  now the bridge dropped everything in flight, so `printf '<initialize>\n<tools/list>' |
-  hyperodds-mcp` printed nothing.
+- When the client closes stdin, the bridge reads nothing more, lets the calls already under way
+  finish within their time limits and writes their answers, then exits, as the MCP SDK's own servers
+  do. A forecast still waiting for the person's confirmation is cancelled unsigned, and the answer
+  says the client closed before the person answered. Until now the bridge dropped everything in
+  flight, so `printf '<initialize>\n<tools/list>' | hyperodds-mcp` printed nothing.
 - The errors for a connection that drops before the answer comes, and for an answer to a different
-  request, say so. They read "Could not reach" and "replied HTTP 200 with no JSON-RPC response".
+  request, say so. Until now they read "Could not reach" and "replied HTTP 200 with no JSON-RPC
+  response".
+- An answer from the server to a request the bridge didn't send is dropped and named in the server
+  log. It went on to the client, which could take it for the answer to another of its requests.
+- Every refusal of a forecast starts with "Nothing was entered", an HTTP refusal such as a 429 and a
+  key or folder the bridge won't use among them. The refusal at the session limit reads the same for
+  `odds_forecast` and `odds_equity_forecast`.
+- With the key in `HYPERODDS_FORECAST_KEY` or in a key file elsewhere, errors about the default
+  folder call it the folder that holds forecast-times.json, all it holds then. They called it the
+  folder that holds the forecaster key.
 - The error for a wrong `HYPERODDS_FORECAST_SIGNING` lists what it takes: `on` or `true`, `off` or
   `false`, or empty for `on`, in any letter case.
 - The npm package includes this changelog and SECURITY.md, which the README links.
@@ -76,15 +98,27 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   ahead of the clock, as after the clock steps back, the bridge refuses the next one there and says
   how far the clock is behind. It used to sign a time Hyperodds then refused, with an explanation
   that blamed the clock being ahead or another app using the key.
-- When the answer to a signed forecast is lost to a timeout, a dropped connection or a gateway's
-  502 or 504, the bridge sends the same signed message once more. Hyperodds records it once and
-  answers with what it recorded. If the second answer is lost too, the error says the forecast may
-  already be recorded and to check the pending count in `odds_forecast_record` before entering it
-  again. Until now the call failed like any other, and entering the forecast again could put it in
-  the public record twice.
+- When the answer to a signed forecast from `odds_forecast` or `odds_equity_forecast` is lost to a
+  timeout, a dropped connection or a gateway's 502 or 504, the bridge sends the same signed message
+  once more. Hyperodds records it once and answers with what it recorded. If the second answer is
+  lost too, the tool error says the forecast may already be recorded and where to check before
+  entering it again: the pending count in `odds_forecast_record`, or this computer's forecaster in
+  `odds_equity_record`. The first send has 30 seconds and the resend 20, so the answer comes before
+  the MCP SDK's client gives up on the call at 60. Until now the call failed
+  like any other, and entering the forecast again could put it in the public record twice.
 - Any other HTTP error in answer to signed forecasts, such as a 429 or a 503, is reported as
   Hyperodds' refusal, with the wait it asks for, and the forecasts don't count toward the session
   limit, for `odds_equity_forecast` too. They counted, as if they might have been recorded.
+- A clock two days or more behind the last forecast on a market is given in days, where 400 days
+  read "9600 hours".
+- `signed: null` counts as left out, so with forecasts they are signed here. The call was refused
+  as giving both.
+- A `forecast-times.json` that is not valid JSON, or holds entries that are not times, is named in
+  the server log before it is replaced, since its times keep a revision later than the last. It was
+  replaced without a word. Any problem with the file, such as being over 1 MB, is logged once, where
+  each forecast logged it twice.
+- The caution goes into a forecast tool's description once, also when Hyperodds' own description
+  carries it.
 - Forecasts sent side by side on the same market are signed a second apart, so Hyperodds records
   both. It used to refuse the second as out of order, with an explanation that blamed the clock or
   another app.

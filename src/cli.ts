@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
 import { Bridge, FORECAST_LIMIT } from "./bridge.js";
-import { envKeyProblem, keyPath, takeKey } from "./key.js";
+import { envKeyProblem, keyPath, keyProblem, takeKey } from "./key.js";
 import { Lines } from "./lines.js";
 import { proxyNote } from "./proxy.js";
 
@@ -79,46 +79,49 @@ const target = new URL(url);
 // The query string could carry a secret too, so errors and logs leave it out.
 const shown = `${target.origin}${target.pathname}`;
 
+const log = (line: string) => process.stderr.write(`hyperodds-mcp: ${line}\n`);
+const flags = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? "").split(/\s+/)];
+const proxy = proxyNote(target, process.env, process.versions.node, flags);
+if (proxy?.ignored) log(proxy.text);
+
 // A bad forecast setting turns forecasts off, not the bridge: the market tools still work.
 const problems: string[] = [];
-
-// Answers link a forecaster's public record only on a site known to publish it.
-const siteSetting = process.env.HYPERODDS_SITE_URL;
-let site: string | undefined;
-if (siteSetting) {
-  const siteFault = urlProblem("HYPERODDS_SITE_URL", siteSetting, "site");
-  if (siteFault) problems.push(siteFault);
-  else site = new URL(siteSetting).origin;
-} else if (target.hostname === "api.usehyperodds.com") site = "https://usehyperodds.com";
-
 const signing = process.env.HYPERODDS_FORECAST_SIGNING ?? "";
 if (!["", "on", "off", "true", "false"].includes(signing.trim().toLowerCase()))
   problems.push(
     "HYPERODDS_FORECAST_SIGNING must be on or true, off or false, or empty for on, in any letter case.",
   );
 const signs = !["off", "false"].includes(signing.trim().toLowerCase());
-// Taken out of the environment either way. With signing off no key is read, so the key settings
-// can't stand in the way of a sign link.
+// Taken out of the environment either way. With signing off the bridge signs nothing, so it reads no
+// key and links no record, and none of the settings for those can stand in the way of a sign link.
 const envKey = takeKey();
 const keyFile = process.env.HYPERODDS_FORECAST_KEY_FILE || undefined;
+const limit = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
+let site: string | undefined;
 if (signs) {
   if (keyFile && !isAbsolute(keyFile)) problems.push("HYPERODDS_FORECAST_KEY_FILE must be an absolute path.");
   if (keyFile && envKey)
     problems.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
-  const keyFault = envKey && envKeyProblem(envKey);
-  if (keyFault) problems.push(keyFault);
+  const envFault = envKey && envKeyProblem(envKey);
+  if (envFault) problems.push(envFault);
+  if (!/^\d{1,6}$/.test(limit) || Number(limit) < 1)
+    problems.push("HYPERODDS_FORECAST_LIMIT must be a whole number of forecasts, from 1 to 999999.");
+  // Answers link a forecaster's public record only on a site known to publish it. A link is no
+  // reason to refuse a forecast, so a site the bridge can't use only goes unlinked.
+  const siteSetting = process.env.HYPERODDS_SITE_URL;
+  const siteFault = siteSetting && urlProblem("HYPERODDS_SITE_URL", siteSetting, "site");
+  if (siteFault) log(`${siteFault} Answers link no forecast record until that is fixed.`);
+  else if (siteSetting) site = new URL(siteSetting).href;
+  else if (target.hostname === "api.usehyperodds.com") site = "https://usehyperodds.com/";
 }
-const limitSetting = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
-if (!/^\d{1,6}$/.test(limitSetting) || Number(limitSetting) < 1)
-  problems.push("HYPERODDS_FORECAST_LIMIT must be a whole number of forecasts, from 1 to 999999.");
 const forecastsOff = problems[0];
-
-const log = (line: string) => process.stderr.write(`hyperodds-mcp: ${line}\n`);
-const flags = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? "").split(/\s+/)];
-const proxy = proxyNote(target, process.env, process.versions.node, flags);
-if (proxy?.ignored) log(proxy.text);
 if (forecastsOff)
   log(`${forecastsOff} The bridge refuses forecasts until that is fixed; the market tools work as usual.`);
+const keys = signs && !forecastsOff ? { env: envKey, file: keyFile, path: keyPath(), log } : undefined;
+// The key file is read again for each forecast, so a problem with it can be fixed without a restart.
+const keyFault = keys && keyProblem(keys);
+if (keyFault)
+  log(`${keyFault} The bridge refuses forecasts until that is fixed, and checks again on each one.`);
 // The client went away: nothing is left to answer.
 process.stdout.on("error", () => process.exit(0));
 const write = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -129,10 +132,10 @@ const bridge = new Bridge({
   log,
   userAgent: `hyperodds-mcp/${version} node/${process.versions.node}`,
   networkNote: proxy?.text,
-  keys: signs && !forecastsOff ? { env: envKey, file: keyFile, path: keyPath(), log } : undefined,
+  keys,
   forecastsOff,
   siteUrl: site,
-  forecastLimit: Number(limitSetting),
+  forecastLimit: Number(limit),
 });
 
 if (process.stdin.isTTY)

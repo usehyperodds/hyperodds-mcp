@@ -125,6 +125,9 @@ describe("forecaster key", () => {
       `0x${"5a".repeat(32)}`,
       TEST_KEY,
       `0x${"0".repeat(48)}${"f".repeat(16)}`,
+      // n - 1 and n - 2^64 + 1, as easy to find from the top of the range as small numbers are.
+      "0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140",
+      "0xfffffffffffffffffffffffffffffffebaaedce6af48a03abfd25e8cd0364142",
       // Hardhat's and Anvil's accounts 0, 9, 10 and 19.
       "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
       "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6",
@@ -141,11 +144,12 @@ describe("forecaster key", () => {
             `HYPERODDS_FORECAST_KEY is ${publicly}. Use a key of your own, or unset the variable to use the key the bridge makes.${restart}` &&
           !e.message.includes(env.slice(2)),
       );
-    // 2^64, just past the numbers small enough to guess, is a key like any other.
-    assert.match(
-      openKey({ env: `0x${"0".repeat(47)}1${"0".repeat(16)}`, path: freshPath(), ...quiet }, true).address,
-      /^0x[0-9a-f]{40}$/,
-    );
+    // 2^64 and n - 2^64, just inside the numbers easy to find, are keys like any other.
+    for (const env of [
+      `0x${"0".repeat(47)}1${"0".repeat(16)}`,
+      "0xfffffffffffffffffffffffffffffffebaaedce6af48a03abfd25e8cd0364141",
+    ])
+      assert.match(openKey({ env, path: freshPath(), ...quiet }, true).address, /^0x[0-9a-f]{40}$/, env);
 
     const file = join(work, `known-${++dirs}.key`);
     writeFileSync(file, `${known[0]}\n`, { mode: 0o600 });

@@ -82,6 +82,13 @@ const MADE = {
   outOfRange: "Move it aside to make a new one on the next forecast.",
   known: "Move it aside to make a new one on the next forecast.",
 };
+type Fixes = typeof MADE;
+
+/** The same for the default folder when the key is elsewhere, and it holds only forecast-times.json. */
+const TIMES: Fixes = {
+  ...MADE,
+  folderLink: "Move the folder it points to into its place, or move the link aside.",
+};
 const REAL_PATH = "Set HYPERODDS_FORECAST_KEY_FILE to the key's real path instead.";
 const NAMED: typeof MADE = {
   configLink: REAL_PATH,
@@ -96,49 +103,60 @@ const NAMED: typeof MADE = {
   outOfRange: "Read as a number, a key is above zero and below the order of the secp256k1 curve.",
   known: "Put a key of your own in it.",
 };
-type Fixes = typeof MADE;
+
+/**
+ * What a checked folder holds, as its errors name it: the forecaster key, or, when the key is
+ * given some other way, only forecast-times.json.
+ */
+export type Holds = "key" | "times";
+const HELD = {
+  key: { folder: "the folder that holds the forecaster key", parent: "the forecaster key's folder" },
+  times: { folder: "the folder that holds forecast-times.json", parent: "the folder of forecast-times.json" },
+};
 
 /** Whoever can change a link on the way to the key could choose the key the bridge signs with. */
-function checkLinks(dir: string, fix: Fixes = MADE): void {
+function checkLinks(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void {
   if (!posix) return;
   // Nothing above the config folder: links there are often the system's, like /var on macOS.
   const base = dirname(dir);
   if (lstatSync(base, { throwIfNoEntry: false })?.isSymbolicLink())
     throw new Error(
-      `${base}, which holds the forecaster key's folder, is a link, so the bridge won't use it. ${fix.configLink}`,
+      `${base}, which holds ${HELD[holds].parent}, is a link, so the bridge won't use it. ${fix.configLink}`,
     );
   if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())
     throw new Error(
-      `${dir}, the folder that holds the forecaster key, is a link, so the bridge won't use it. ${fix.folderLink}`,
+      `${dir}, ${HELD[holds].folder}, is a link, so the bridge won't use it. ${fix.folderLink}`,
     );
 }
 
 /** Anyone who owns or can write to the key's folder could put a key of their own in its place. */
-function checkFolder(dir: string, fix: Fixes = MADE): void {
+function checkFolder(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void {
   if (!posix) return;
-  checkLinks(dir, fix);
+  checkLinks(dir, fix, holds);
   const stat = statSync(dir);
   if (stat.uid !== process.getuid?.())
     throw new Error(
-      `${dir}, the folder that holds the forecaster key, belongs to another user of this computer, so the bridge won't use it. ${fix.folderOwner}`,
+      `${dir}, ${HELD[holds].folder}, belongs to another user of this computer, so the bridge won't use it. ${fix.folderOwner}`,
     );
   if ((stat.mode & 0o022) !== 0)
     throw new Error(
-      `Other users of this computer can write to ${dir}, the folder that holds the forecaster key, so the bridge won't use it. Run: chmod go-w "${dir}"`,
+      `Other users of this computer can write to ${dir}, ${HELD[holds].folder}, so the bridge won't use it. Run: chmod go-w "${dir}"`,
     );
 }
 
 /** Makes the folder for the key and the forecast times if it is missing, then checks it. */
-export function prepareFolder(dir: string): void {
+export function prepareFolder(dir: string, holds: Holds = "key"): void {
+  const fix = holds === "key" ? MADE : TIMES;
   // Before mkdir, which follows links.
-  checkLinks(dir);
+  checkLinks(dir, fix, holds);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch (error) {
-    throw new Error(`Could not make ${dir}, the folder for the forecaster key (${errno(error)}).`);
+    const what = holds === "key" ? "the forecaster key" : "forecast-times.json";
+    throw new Error(`Could not make ${dir}, the folder for ${what} (${errno(error)}).`);
   }
   // Again, for a link put in place while mkdir ran.
-  checkFolder(dir);
+  checkFolder(dir, fix, holds);
 }
 
 // A link would let whoever can change it choose the key, and a dangling one would read as no key
@@ -208,14 +226,19 @@ const DEV_ACCOUNTS: ReadonlySet<string> = new Set([
 
 type Unusable = "notKey" | "outOfRange" | "known";
 
+/** Within this of either end of secp256k1's range, a key is as easy to find as a small number. */
+const GUESSABLE = 1n << 64n;
+const ORDER = secp256k1.Point.CURVE().n;
+
 function parse(text: string): Signer | Unusable {
   const hex = text.trim().replace(/^0x/i, "");
   if (!/^[0-9a-f]{64}$/i.test(hex)) return "notKey";
   const key = hexToBytes(hex);
   if (!secp256k1.utils.isValidSecretKey(key)) return "outOfRange";
   // Anyone can sign with these, so what is forecast under their address could be anyone's: one
-  // byte repeated, a number small enough to guess, or a development account.
-  if (key.every((b) => b === key[0]) || key.subarray(0, 24).every((b) => b === 0)) return "known";
+  // byte repeated, a number at either end of the range, such as n - 1, or a development account.
+  const k = BigInt(`0x${hex}`);
+  if (key.every((b) => b === key[0]) || k < GUESSABLE || ORDER - k < GUESSABLE) return "known";
   const found = signer(key);
   return DEV_ACCOUNTS.has(found.address) ? "known" : found;
 }
@@ -254,6 +277,18 @@ export function signer(key: Uint8Array): Signer {
 export function envKeyProblem(env: string): string | undefined {
   const key = parse(env);
   return typeof key === "string" ? ENV_KEY[key] : undefined;
+}
+
+/**
+ * Why the bridge can't sign with this key, if it can't, found without making one: for the log at
+ * startup, since a key file is checked again before every forecast.
+ */
+export function keyProblem(source: KeySource): string | undefined {
+  try {
+    openKey(source, false);
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 function read(path: string, fix: Fixes = MADE): Signer | null {

@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { errno, prepareFolder, READ } from "./key.js";
+import { errno, type Holds, prepareFolder, READ } from "./key.js";
 
 type Sent = Record<string, Record<string, number>>;
 
@@ -25,11 +25,12 @@ const isPlain = (v: unknown): v is Record<string, unknown> =>
 
 export const count = (n: number, thing: string) => `${n} ${thing}${n === 1 ? "" : "s"}`;
 
-/** Whole seconds in words, in minutes or hours once there are a couple of them. */
+/** Whole seconds in words, in minutes, hours or days once there are a couple of them. */
 export function duration(seconds: number): string {
   if (seconds < 120) return count(seconds, "second");
   if (seconds < 7200) return count(Math.round(seconds / 60), "minute");
-  return count(Math.round(seconds / 3600), "hour");
+  if (seconds < 172_800) return count(Math.round(seconds / 3600), "hour");
+  return count(Math.round(seconds / 86_400), "day");
 }
 
 export class SignedTimes {
@@ -38,10 +39,13 @@ export class SignedTimes {
    * out. The file gets a time only once its call is answered, too late for a call sent beside it.
    */
   private readonly out = new Map<string, { time: number; calls: number }>();
+  /** The problem with the file last logged. */
+  private noted?: string;
 
   constructor(
     private readonly file: string,
     private readonly log: (line: string) => void,
+    private readonly holds: Holds = "key",
   ) {}
 
   /**
@@ -50,7 +54,7 @@ export class SignedTimes {
    * The time is out until record or free settles it.
    */
   next(forecaster: string, outcomes: number[], nowMs: number): number {
-    prepareFolder(dirname(this.file));
+    prepareFolder(dirname(this.file), this.holds);
     const nowS = Math.floor(nowMs / 1000);
     const mine = this.read()[forecaster] ?? {};
     const last = outcomes.map((o) => Math.max(mine[o] ?? -1, this.out.get(`${forecaster} ${o}`)?.time ?? -1));
@@ -100,7 +104,7 @@ export class SignedTimes {
     }
     const temp = `${this.file}.${randomUUID()}`;
     try {
-      prepareFolder(dirname(this.file));
+      prepareFolder(dirname(this.file), this.holds);
       writeFileSync(temp, JSON.stringify(sent), { mode: 0o600, flag: "wx" });
       // Replaces a link in its place too, rather than write where it leads.
       renameSync(temp, this.file);
@@ -115,49 +119,66 @@ export class SignedTimes {
 
   /** The times in the file; none when it is missing or the bridge won't read it. */
   private read(): Sent {
+    const { sent, problem } = this.load();
+    // Logged once: each forecast reads the file twice, and the problem stays until the next save.
+    if (problem && problem !== this.noted) this.log(problem);
+    this.noted = problem;
+    return sent;
+  }
+
+  private load(): { sent: Sent; problem?: string } {
+    const { file } = this;
+    const ignored = (problem: string) => ({ sent: {}, problem });
     let text: string;
     try {
-      const fd = openSync(this.file, READ);
+      const fd = openSync(file, READ);
       try {
         const stat = fstatSync(fd);
-        if (!stat.isFile()) {
-          this.log(`${this.file} is not a regular file, so the bridge ignores it.`);
-          return {};
-        }
-        if (stat.size > MAX_BYTES) {
-          this.log(`${this.file} is over 1 MB, far more than forecast times take, so the bridge ignores it.`);
-          return {};
-        }
+        if (!stat.isFile()) return ignored(`${file} is not a regular file, so the bridge ignores it.`);
+        if (stat.size > MAX_BYTES)
+          return ignored(
+            `${file} is over 1 MB, far more than forecast times take, so the bridge ignores it and saves new ones in its place.`,
+          );
         text = readFileSync(fd, "utf8");
       } finally {
         closeSync(fd);
       }
     } catch (error) {
       const code = errno(error);
+      if (code === "ENOENT") return { sent: {} };
       // FreeBSD answers a link with EMLINK.
       if (code === "ELOOP" || code === "EMLINK")
-        this.log(
-          `${this.file} is a link, so the bridge ignores it and saves the forecast times in its place.`,
+        return ignored(
+          `${file} is a link, so the bridge ignores it and saves the forecast times in its place.`,
         );
-      else if (code !== "ENOENT") this.log(`Could not read forecast times from ${this.file} (${code}).`);
-      return {};
+      return ignored(`Could not read forecast times from ${file} (${code}).`);
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
-      // Unreadable: no times to go past, and the next record writes a fresh file.
-      return {};
+      return ignored(
+        `${file} is not valid JSON, so the bridge ignores the forecast times in it and saves new ones in its place.`,
+      );
     }
+    // Said, since a time dropped here lets the next forecast on its market be signed too early.
+    let dropped = !isPlain(parsed);
     const sent: Sent = {};
-    if (!isPlain(parsed)) return sent;
-    for (const [who, times] of Object.entries(parsed)) {
-      if (!isPlain(times)) continue;
+    for (const [who, times] of Object.entries(isPlain(parsed) ? parsed : {})) {
+      if (!isPlain(times)) {
+        dropped = true;
+        continue;
+      }
       const kept: Record<string, number> = {};
       for (const [o, t] of Object.entries(times))
         if (typeof t === "number" && Number.isSafeInteger(t)) kept[o] = t;
+        else dropped = true;
       sent[who] = kept;
     }
-    return sent;
+    if (!dropped) return { sent };
+    return {
+      sent,
+      problem: `${file} holds entries that are not forecast times, so the bridge ignores them and saves the file without them.`,
+    };
   }
 }
