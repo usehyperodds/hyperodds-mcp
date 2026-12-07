@@ -399,8 +399,10 @@ A forecast setting the bridge can't use, such as a relative `HYPERODDS_FORECAST_
 `HYPERODDS_FORECAST_KEY` that is not a key, doesn't stop it. The bridge names the problem in your
 client's server log when it starts and answers every forecast with it until you fix the setting
 and restart the bridge; the market tools work meanwhile. A key file it won't sign with, such as one
-that is missing or that other users can read, is named in the log at startup too. The bridge reads
-the file again for each forecast, so fixing the file is enough. A `HYPERODDS_MCP_URL` it can't use
+that is missing or that other users can read, is named in the log at startup too, as is a
+`hyperodds` folder others can change, before it holds a key and when it holds only
+`forecast-times.json`. The bridge checks the file and the folder again for each forecast, so fixing
+them is enough. A `HYPERODDS_MCP_URL` it can't use
 does stop it, since no tool could answer.
 
 `HYPERODDS_SITE_URL` takes the same URLs as `HYPERODDS_MCP_URL`: https, or plain http only on this

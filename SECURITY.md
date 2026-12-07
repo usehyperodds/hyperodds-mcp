@@ -38,7 +38,8 @@ FIFO, checks the open file before it reads the key from it, and refuses the key,
 - the `hyperodds` folder belongs to another user, or its group or other users can write to it.
 
 It names the problem in the log at startup, and checks the file again before every forecast, so a
-fixed file needs no restart.
+fixed file needs no restart. The `hyperodds` folder is checked at startup too, before the first
+forecast makes a key in it and when it holds only `forecast-times.json` for a key given another way.
 
 The folder checks run before the bridge makes a key as well, so it makes none through a link or in
 a folder others control. Folders above the config folder are not checked, since system folders are

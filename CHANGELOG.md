@@ -18,6 +18,10 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - A key file the bridge won't sign with, such as one that is missing, open to other users, a link,
   over 1 KB or a known key, is named in the server log at startup too. The bridge reads the file
   again for each forecast, so a fixed file needs no restart. Until now only a forecast named it.
+- So is a `hyperodds` folder others can write to or that is a link, before the first forecast makes
+  a key in it, and when it holds only `forecast-times.json` because the key is in
+  `HYPERODDS_FORECAST_KEY` or a file elsewhere. Forecasts were refused for it with nothing in the
+  log at startup.
 - With signing off, the bridge signs nothing, so it ignores `HYPERODDS_FORECAST_KEY`,
   `HYPERODDS_FORECAST_KEY_FILE`, `HYPERODDS_FORECAST_LIMIT` and `HYPERODDS_SITE_URL`. A relative key
   file path, a limit of 0 or a site over plain http no longer refuses the forecasts that come back

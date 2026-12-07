@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   fsyncSync,
   linkSync,
@@ -281,11 +282,17 @@ export function envKeyProblem(env: string): string | undefined {
 
 /**
  * Why the bridge can't sign with this key, if it can't, found without making one: for the log at
- * startup, since a key file is checked again before every forecast.
+ * startup, since a key file is checked again before every forecast. The default folder counts too,
+ * which every forecast checks, empty or not, and whichever key it signs with.
  */
 export function keyProblem(source: KeySource): string | undefined {
+  const holds: Holds = source.env || source.file ? "times" : "key";
+  const dir = dirname(source.path);
   try {
     openKey(source, false);
+    const fix = holds === "key" ? MADE : TIMES;
+    if (existsSync(dir)) checkFolder(dir, fix, holds);
+    else checkLinks(dir, fix, holds);
   } catch (error) {
     return (error as Error).message;
   }

@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -523,6 +524,35 @@ describe("hyperodds-mcp", () => {
       );
       // With signing off, no key is read.
       assert.equal(await startup({ HYPERODDS_FORECAST_SIGNING: "off" }), "");
+    });
+
+    test("name a folder others can change at startup, for the key the bridge makes or for forecast times", {
+      skip: process.platform === "win32",
+    }, async () => {
+      const home = mkdtempSync(join(config, "badfolder-"));
+      const dir = join(home, "hyperodds");
+      const file = join(home, "mine.key");
+      writeFileSync(file, `${KEY}\n`, { mode: 0o600 });
+      const startup = async (more = {}) => (await run("", { XDG_CONFIG_HOME: home, ...more })).stderr;
+      const refuses = " The bridge refuses forecasts until that is fixed, and checks again on each one.\n";
+      const ways = [{}, { HYPERODDS_FORECAST_KEY: KEY }, { HYPERODDS_FORECAST_KEY_FILE: file }];
+      // Before the first forecast makes a key in it, and whichever key the bridge signs with.
+      mkdirSync(dir, { mode: 0o700 });
+      chmodSync(dir, 0o777);
+      const writable = (holds) =>
+        `hyperodds-mcp: Other users of this computer can write to ${dir}, the folder that holds ${holds}, so the bridge won't use it. Run: chmod go-w "${dir}"${refuses}`;
+      assert.equal(await startup(ways[0]), writable("the forecaster key"));
+      for (const way of ways.slice(1)) assert.equal(await startup(way), writable("forecast-times.json"));
+      chmodSync(dir, 0o700);
+      for (const way of ways) assert.equal(await startup(way), "");
+      rmSync(dir, { recursive: true });
+      mkdirSync(`${dir}.real`, { mode: 0o700 });
+      symlinkSync(`${dir}.real`, dir);
+      for (const way of ways.slice(1))
+        assert.equal(
+          await startup(way),
+          `hyperodds-mcp: ${dir}, the folder that holds forecast-times.json, is a link, so the bridge won't use it. Move the folder it points to into its place, or move the link aside.${refuses}`,
+        );
     });
 
     test("stop at HYPERODDS_FORECAST_LIMIT in a session", async (t) => {
