@@ -144,7 +144,7 @@ describe("the official MCP SDK client", () => {
     assert.equal(server.recorded.length, 2);
   });
 
-  test("gets no reply to a notification over 1 MB, which it would reject", async (t) => {
+  test("gets no reply to a notification over 1,000,000 bytes, which it would reject", async (t) => {
     const { url, close } = await serve(standIn());
     const transport = new StdioClientTransport({
       command: process.execPath,

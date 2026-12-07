@@ -986,7 +986,7 @@ export class Bridge {
     }
     onHeaders?.(res.headers);
     const type = res.headers.get("content-type") ?? "";
-    const tooLarge = () => fail("sent an answer over 8 MB, so the bridge stopped reading it.");
+    const tooLarge = () => fail("sent an answer over 8,000,000 bytes, so the bridge stopped reading it.");
     if (Number(res.headers.get("content-length")) > MAX_ANSWER_BYTES) {
       await res.body?.cancel();
       throw tooLarge();

@@ -205,7 +205,7 @@ describe("hyperodds-mcp", () => {
     assert.deepEqual(JSON.parse(answer).result.echo, call.params);
   });
 
-  test("drops a line over 1 MB, answers the request on it by its id, and goes on with the next", async () => {
+  test("drops a line over 1,000,000 bytes, answers the request on it by its id, and goes on with the next", async () => {
     const proc = spawn(process.execPath, [cli], { env: { ...process.env, HYPERODDS_MCP_URL: url } });
     let stdout = "";
     let stderr = "";
@@ -248,7 +248,10 @@ describe("hyperodds-mcp", () => {
     const refusal = (id) => ({
       jsonrpc: "2.0",
       id,
-      error: { code: -32600, message: "Invalid request: a message is over 1 MB, the most the bridge takes." },
+      error: {
+        code: -32600,
+        message: "Invalid request: a message is over 1,000,000 bytes, the most the bridge takes.",
+      },
     });
     assert.deepEqual(lines.slice(0, 6), [1, 1, "sdk-7", null, null, null].map(refusal));
     assert.deepEqual(
@@ -259,7 +262,10 @@ describe("hyperodds-mcp", () => {
       [2, 3],
     );
     assert.equal(stderr.split("\n").filter(Boolean).length, 7);
-    assert.match(stderr, /^hyperodds-mcp: The client sent a line over 1 MB; the bridge dropped it\.\n/);
+    assert.match(
+      stderr,
+      /^hyperodds-mcp: The client sent a line over 1,000,000 bytes; the bridge dropped it\.\n/,
+    );
   });
 
   test("takes a last line that ends without a newline", async () => {

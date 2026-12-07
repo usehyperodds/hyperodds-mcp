@@ -461,8 +461,8 @@ describe("bridge", () => {
     ]);
   });
 
-  test("stops reading an answer past 8 MB, whatever its kind, and says so", async () => {
-    const why = "Hyperodds sent an answer over 8 MB, so the bridge stopped reading it.";
+  test("stops reading an answer past 8,000,000 bytes, whatever its kind, and says so", async () => {
+    const why = "Hyperodds sent an answer over 8,000,000 bytes, so the bridge stopped reading it.";
     const big = "x".repeat(MAX_ANSWER_BYTES);
     const answers = {
       json: () => json({ jsonrpc: "2.0", id: 1, result: { big } }),
@@ -882,7 +882,7 @@ describe("forecasts signed on this computer", () => {
     assert.equal(linked.out[1].result.structuredContent.status, "recorded");
   });
 
-  test("reads forecast times only from a regular file under 1 MB, and never through a link", {
+  test("reads forecast times only from a regular file of 1,000,000 bytes at most, and never through a link", {
     skip: process.platform === "win32",
   }, async () => {
     const frozen = 1763719200_000;
@@ -903,7 +903,7 @@ describe("forecasts signed on this computer", () => {
       },
       large: (file) => {
         writeFileSync(file, " ".repeat(1_000_001), { mode: 0o600 });
-        return /forecast-times\.json is over 1 MB, far more than forecast times take, so the bridge ignores it and saves new ones in its place\.$/;
+        return /forecast-times\.json is over 1,000,000 bytes, far more than forecast times take, so the bridge ignores it and saves new ones in its place\.$/;
       },
       // The times in it are what keep a revision later than the last, so losing them is logged.
       broken: (file) => {

@@ -160,12 +160,15 @@ if (process.stdin.isTTY)
 const lines = new Lines(
   (line) => bridge.receive(line),
   (id) => {
-    log("The client sent a line over 1 MB; the bridge dropped it.");
+    log("The client sent a line over 1,000,000 bytes; the bridge dropped it.");
     if (id === undefined) return;
     write({
       jsonrpc: "2.0",
       id,
-      error: { code: -32600, message: "Invalid request: a message is over 1 MB, the most the bridge takes." },
+      error: {
+        code: -32600,
+        message: "Invalid request: a message is over 1,000,000 bytes, the most the bridge takes.",
+      },
     });
   },
 );

@@ -169,10 +169,10 @@ dropped. Forecasts are the exception. A call to `odds_forecast` or `odds_equity_
 answered within 55 seconds of its arrival, everything it waits for included. The bridge may send the
 signed forecasts twice, as [Forecasts](#forecasts) explains, and reports a failure to deliver them
 as a tool error. An answer from the server to a request the bridge didn't send is dropped and logged.
-The bridge takes lines of up to 1 MB from the client and reads answers of up to 8 MB. A longer line
-is dropped, and a longer answer ends its request, each with a JSON-RPC error that says so; the error
-for a line carries the id of the request on it, when the line parses. A notification over 1 MB gets
-no reply, as JSON-RPC requires.
+The bridge takes lines of up to 1,000,000 bytes from the client and reads answers of up to
+8,000,000 bytes. A longer line is dropped, and a longer answer ends its request, each with a JSON-RPC
+error that says so; the error for a line carries the id of the request on it, when the line parses.
+A notification over the limit gets no reply, as JSON-RPC requires.
 
 When the client closes stdin, the bridge reads its last line, with or without a newline, and reads
 nothing more. Calls already under way finish and get their answers, each request to the server

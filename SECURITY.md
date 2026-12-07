@@ -30,7 +30,7 @@ mode 700. When the folder is missing, the bridge makes it and any missing folder
 
 On macOS and Linux, the bridge opens the file without following a link and without waiting on a
 FIFO, checks the open file before it reads the key from it, and refuses the key, with the fix, when:
-- the file is not a regular file, or is over 1 KB;
+- the file is not a regular file, or is over 1,000 bytes;
 - the file belongs to another user, or its group or other users can read or write it;
 - the file, the `hyperodds` folder or the config folder above it (`~/.config` or
   `$XDG_CONFIG_HOME`) is a symbolic link;
@@ -47,8 +47,8 @@ often links themselves, like `/var` on macOS and `/home` on Fedora Silverblue.
 
 The same folder checks run before every read and save of `forecast-times.json`, the file beside the
 key that holds the time of the last forecast signed on each market, whichever way the key is given.
-The bridge reads that file only if it is a regular file of at most 1 MB, opened without following a
-link, and saves it under a new name that it then renames into place, so a link there is replaced,
+The bridge reads that file only if it is a regular file of at most 1,000,000 bytes, opened without
+following a link, and saves it under a new name that it then renames into place, so a link there is replaced,
 never written through. A file it ignores, or one that is not valid JSON or holds entries that are
 not times, is named in the log once and replaced on the next save. A save that fails is logged once
 for each reason, and the bridge keeps the times in memory until it exits. The bridge never signs a time

@@ -6,7 +6,7 @@
 
 type Id = string | number;
 
-/** The server takes 256 KB a message, so a line of 1 MB is never one, and the bridge won't hold it. */
+/** The server takes 256 KB a message, so a line of 1,000,000 bytes is never one, and the bridge won't hold it. */
 export const MAX_LINE_BYTES = 1_000_000;
 
 /** Strings up to this long, keys and ids among them, stay whole in an outline. */

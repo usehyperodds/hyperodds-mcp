@@ -256,7 +256,7 @@ const ENV_KEY: Record<Unusable, string> = {
 /** The same for a key file, after its path. */
 const FILE_KEY: Record<Unusable | "tooLarge", string> = {
   notKey: "does not hold a forecaster key.",
-  tooLarge: "is over 1 KB, too large to hold a forecaster key.",
+  tooLarge: "is over 1,000 bytes, too large to hold a forecaster key.",
   outOfRange: "holds a number out of range for a private key, so the bridge won't sign with it.",
   known:
     "holds a publicly known key, such as a test account's, so anyone could forecast under its address, and the bridge won't sign with it.",
@@ -315,7 +315,7 @@ function read(path: string, fix: Fixes = MADE): Signer | null {
     checkFile(path, fd, fix);
     checkFolder(dirname(path), fix);
     // A key file is 67 bytes; don't read a large file whole to find that out.
-    const key = fstatSync(fd).size <= 1024 ? parse(readFileSync(fd, "utf8")) : "tooLarge";
+    const key = fstatSync(fd).size <= 1000 ? parse(readFileSync(fd, "utf8")) : "tooLarge";
     if (typeof key === "string") throw new Error(`${path} ${FILE_KEY[key]} ${fix[key]}`);
     return key;
   } finally {

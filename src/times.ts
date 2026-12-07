@@ -150,7 +150,7 @@ export class SignedTimes {
         if (!stat.isFile()) return ignored(`${file} is not a regular file, so the bridge ignores it.`);
         if (stat.size > MAX_BYTES)
           return ignored(
-            `${file} is over 1 MB, far more than forecast times take, so the bridge ignores it and saves new ones in its place.`,
+            `${file} is over 1,000,000 bytes, far more than forecast times take, so the bridge ignores it and saves new ones in its place.`,
           );
         text = readFileSync(fd, "utf8");
       } finally {

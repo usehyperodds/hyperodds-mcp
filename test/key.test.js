@@ -203,7 +203,7 @@ describe("forecaster key", () => {
     rmSync(path);
     writeFileSync(path, `${KEY}\n${" ".repeat(2000)}`, { mode: 0o600 });
     assert.throws(() => openKey({ path, log: assert.fail }, false), {
-      message: `${path} is over 1 KB, too large to hold a forecaster key. Move it aside to make a new one on the next forecast.`,
+      message: `${path} is over 1,000 bytes, too large to hold a forecaster key. Move it aside to make a new one on the next forecast.`,
     });
   });
 

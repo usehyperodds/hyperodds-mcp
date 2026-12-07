@@ -16,8 +16,9 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   any other setting it can't use, and every forecast is refused with it until it is fixed. Until
   now nothing was logged before the first forecast.
 - A key file the bridge won't sign with, such as one that is missing, open to other users, a link,
-  over 1 KB or a known key, is named in the server log at startup too. The bridge reads the file
-  again for each forecast, so a fixed file needs no restart. Until now only a forecast named it.
+  over 1,000 bytes or a known key, is named in the server log at startup too. The bridge reads the
+  file again for each forecast, so a fixed file needs no restart. Until now only a forecast named
+  it.
 - So is a `hyperodds` folder others can write to or that is a link, before the first forecast makes
   a key in it, and when it holds only `forecast-times.json` because the key is in
   `HYPERODDS_FORECAST_KEY` or a file elsewhere. Forecasts were refused for it with nothing in the
@@ -68,8 +69,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   log. It went on to the client, which could take it for the answer to another of its requests.
 - Every refusal the bridge makes of a forecast starts with "Nothing was entered", an HTTP refusal
   such as a 429, a key or folder the bridge won't use, and arguments it won't sign among them. A
-  refusal from Hyperodds itself comes as Hyperodds wrote it. The refusal at the session limit reads the same for
-  `odds_forecast` and `odds_equity_forecast`.
+  refusal from Hyperodds itself comes as Hyperodds wrote it. The refusal at the session limit reads
+  the same for `odds_forecast` and `odds_equity_forecast`.
 - With the key in `HYPERODDS_FORECAST_KEY` or in a key file elsewhere, errors about the default
   folder call it the folder that holds forecast-times.json, all it holds then. They called it the
   folder that holds the forecaster key.
@@ -81,23 +82,27 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ### Fixed
 
-- With signing on, `odds_forecast` and `odds_equity_forecast` refuse a call they can't sign: one with
-  no forecasts, `forecasts` that is not a list, a `forecaster` that is not an address, or forecasts
-  and `signed` together. These went to Hyperodds unsigned and came back as a sign link. Now only a
-  `forecaster` that names another wallet gets one.
+- With signing on, `odds_forecast` and `odds_equity_forecast` refuse a call they can't sign: one
+  with no forecasts, `forecasts` that is not a list, a `forecaster` that is not an address, or
+  forecasts and `signed` together. These went to Hyperodds unsigned and came back as a sign link.
+  Now only a `forecaster` that names another wallet gets one.
 - `odds_equity_forecast` names what is wrong with its arguments, one fault at a time: an argument it
   doesn't take, a missing or overlong `contractId`, a missing `probabilityBps`, one that is not a
   whole number or not from 1 to 9999, or a `forecaster` that is not an address. It gave one message
   for all of them.
 - `HYPERODDS_FORECAST_KEY` set to 64 zeros, or to another number out of range for secp256k1, is
   refused as out of range. The error said the key takes 64 hex digits.
-- A line over 1 MB is refused with the id of the request on it when the line parses, so the client
-  gets the error at once. It carried no id, so the client waited for its own timeout. A
-  notification over 1 MB gets no reply, as JSON-RPC requires; its error, with no id, made the MCP
-  SDK's client report a schema error.
+- A line over 1,000,000 bytes is refused with the id of the request on it when the line parses, so
+  the client gets the error at once. It carried no id, so the client waited for its own timeout. A
+  notification over the limit gets no reply, as JSON-RPC requires; its error, with no id, made the
+  MCP SDK's client report a schema error.
 - A last line without a newline is read and answered when the client closes stdin. It was dropped.
-- A key file over 1 KB is refused as over 1 KB. The error said the file held no key of 64 hex
-  digits.
+- A key file over 1,000 bytes is refused as too large. The error said the file held no key of 64
+  hex digits.
+- Size limits are given in bytes: 1,000,000 for a line from the client and for
+  `forecast-times.json`, 8,000,000 for an answer and 1,000 for a key file. The errors and docs said
+  1 MB, 8 MB and 1 KB, which can be read as 1,048,576, 8,388,608 and 1,024 bytes; the key file's
+  limit was 1,024.
 - An equity draft that expires before it is signed, such as while the person confirms it, is
   refused as expired, with the advice to ask for the forecast again, in place of a generic
   mismatch.
@@ -139,8 +144,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - A `forecast-times.json` that is not valid JSON, or holds entries that are not times, is named in
   the server log before it is replaced, since its times keep a revision later than the last. It was
   replaced without a word. A market that is not an outcome id, or a negative time, is such an entry
-  and is dropped too; both were kept. Any problem with the file, such as being over 1 MB, is logged once, where
-  each forecast logged it twice.
+  and is dropped too; both were kept. Any problem with the file, such as being over 1,000,000 bytes,
+  is logged once, where each forecast logged it twice.
 - The bridge keeps the time of each forecast it signs in memory as well as in `forecast-times.json`,
   so a revision on the same market in the same second is signed later than the last even when the
   file can't be saved, as when a folder has its name. It signed both with the same time, and
@@ -151,11 +156,11 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - Forecasts sent side by side on the same market are signed a second apart and sent in that order,
   each once the one before it is answered, so Hyperodds records both. It used to refuse the second
   as out of order, with an explanation that blamed the clock or another app.
-- A forecast of 30 markets or more is entered within Hyperodds' rate limit of 5 requests a second, in
-  bursts of up to 30. The bridge read the markets' names as fast as the answers came, so from about
-  the 30th market Hyperodds refused a read, or the forecast itself, as too many requests. It now
-  reads four at a time, paced to leave room for the signed forecast and the client's own calls, so
-  50 markets take about 5 seconds. A read refused for the rate, with a JSON-RPC error or a bare
+- A forecast of 30 markets or more is entered within Hyperodds' rate limit of 5 requests a second,
+  in bursts of up to 30. The bridge read the markets' names as fast as the answers came, so from
+  about the 30th market Hyperodds refused a read, or the forecast itself, as too many requests. It
+  now reads four at a time, paced to leave room for the signed forecast and the client's own calls,
+  so 50 markets take about 5 seconds. A read refused for the rate, with a JSON-RPC error or a bare
   HTTP 429, goes again, three times at most.
 - A read that fails before anything is signed, of a market's names or of an equity draft, is a tool
   error that starts with "Nothing was entered" and says why: a 429 or a 503, a dropped connection or
