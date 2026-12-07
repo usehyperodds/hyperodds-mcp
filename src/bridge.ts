@@ -98,7 +98,10 @@ export interface BridgeOptions {
   fetch?: typeof fetch;
   /** The forecaster key. Without it, forecasts pass through unsigned, for a sign link. */
   keys?: KeySource;
-  /** A forecast setting that is wrong, in a sentence: forecasts are refused with it, nothing else is. */
+  /**
+   * A forecast setting that is wrong, in a sentence: forecasts are refused with it, and without keys,
+   * reads of this computer's record. Nothing else is.
+   */
   forecastsOff?: string;
   /** The site with the server's public forecast records. Without it, answers name no record link. */
   siteUrl?: string;
@@ -422,6 +425,7 @@ export class Bridge {
   /** The response to a request: the server's, or for forecasts, the one the bridge gets by signing. */
   private async answer(msg: Message, id: Id, call: Call): Promise<Message | null> {
     const off = this.opts.forecastsOff;
+    const keys = this.opts.keys;
     if (off && msg.method === "tools/call") {
       const { name, arguments: args } = msg.params ?? {};
       if (name === "odds_forecast" || name === "odds_equity_forecast")
@@ -429,13 +433,12 @@ export class Bridge {
           id,
           `Nothing was entered: this bridge refuses forecasts until a setting is fixed. ${off} ${FIX_SETTING} The market tools work meanwhile.`,
         );
-      if (ownRecord(name, args))
+      if (!keys && ownRecord(name, args))
         return toolError(
           id,
           `This bridge can't tell which forecaster is this computer's until a setting is fixed. ${off} ${FIX_SETTING} Or name an address to read that forecaster's record.`,
         );
     }
-    const keys = this.opts.keys;
     if (keys && msg.method === "tools/call") {
       const { name, arguments: args } = msg.params ?? {};
       // Only forecasts signed elsewhere go on as they are. Anything else unsigned would come back as

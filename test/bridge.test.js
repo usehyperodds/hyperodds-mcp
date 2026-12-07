@@ -2241,4 +2241,37 @@ describe("forecasts signed on this computer", () => {
     );
     assert.deepEqual(byId[5].result.tools.slice(1), TOOLS.slice(1));
   });
+
+  test("with only the session limit or the signing setting wrong, still reads this computer's record", async () => {
+    const server = standIn();
+    const off = "HYPERODDS_FORECAST_LIMIT must be a whole number of forecasts, from 1 to 999999.";
+    const h = harness((body) => json(server.answer(body)), undefined, "Hyperodds", {
+      forecastsOff: off,
+      keys: { env: KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+    });
+    await h.send(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "odds_forecast", arguments: { forecasts: ten } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "odds_forecast_record", arguments: {} },
+      },
+    );
+    const byId = Object.fromEntries(h.out.map((m) => [m.id, m]));
+    assert.match(
+      byId[1].result.content[0].text,
+      /^Nothing was entered: this bridge refuses forecasts until a setting is fixed\./,
+    );
+    assert.equal(byId[2].result.isError, undefined);
+    assert.deepEqual(
+      h.sent.map((s) => [s.body.params.name, s.body.params.arguments.address]),
+      [["odds_forecast_record", TEST_ADDRESS]],
+    );
+  });
 });

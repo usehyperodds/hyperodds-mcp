@@ -573,6 +573,45 @@ describe("hyperodds-mcp", () => {
       assert.equal(server.recorded.length, 2);
     });
 
+    test("read this computer's record with the key even when the limit or the signing setting is wrong", async (t) => {
+      const server = standIn();
+      const { url, close } = await serve(server);
+      t.after(close);
+      for (const settings of [{ HYPERODDS_FORECAST_LIMIT: "abc" }, { HYPERODDS_FORECAST_SIGNING: "maybe" }]) {
+        const name = JSON.stringify(settings);
+        const r = await session(
+          {
+            HYPERODDS_MCP_URL: url,
+            XDG_CONFIG_HOME: mkdtempSync(join(config, "record-")),
+            HYPERODDS_FORECAST_KEY: KEY,
+            ...settings,
+          },
+          [
+            forecast(1, { forecasts }),
+            {
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: { name: "odds_forecast_record", arguments: {} },
+            },
+          ],
+          2,
+        );
+        assert.match(
+          r.answers[1].result.content[0].text,
+          /^Nothing was entered: this bridge refuses forecasts/,
+          name,
+        );
+        assert.equal(r.answers[2].result.structuredContent.forecaster, KEY_ADDRESS.toLowerCase(), name);
+        assert.match(
+          r.stderr,
+          /^hyperodds-mcp: HYPERODDS_FORECAST_(LIMIT|SIGNING) must be .+ The bridge refuses forecasts until that is fixed; the market tools work as usual\.\n$/,
+          name,
+        );
+      }
+      assert.equal(server.recorded.length, 0);
+    });
+
     test("pass through unsigned when HYPERODDS_FORECAST_SIGNING is off", async (t) => {
       const server = standIn();
       const { url, close } = await serve(server);

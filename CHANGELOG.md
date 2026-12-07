@@ -22,6 +22,9 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   a key in it, and when it holds only `forecast-times.json` because the key is in
   `HYPERODDS_FORECAST_KEY` or a file elsewhere. Forecasts were refused for it with nothing in the
   log at startup.
+- A wrong `HYPERODDS_FORECAST_LIMIT` or `HYPERODDS_FORECAST_SIGNING` refuses forecasts but leaves
+  the key, so `odds_forecast_record` and `odds_equity_record` still read this computer's forecaster.
+  Any wrong forecast setting made them refuse to.
 - With signing off, the bridge signs nothing, so it ignores `HYPERODDS_FORECAST_KEY`,
   `HYPERODDS_FORECAST_KEY_FILE`, `HYPERODDS_FORECAST_LIMIT` and `HYPERODDS_SITE_URL`. A relative key
   file path, a limit of 0 or a site over plain http no longer refuses the forecasts that come back

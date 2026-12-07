@@ -98,12 +98,17 @@ const envKey = takeKey();
 const keyFile = process.env.HYPERODDS_FORECAST_KEY_FILE || undefined;
 const limit = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
 let site: string | undefined;
+// Without a key the bridge can't tell which forecaster is this computer's, so a bad key setting costs
+// the record tools that, where the other settings cost only forecasts.
+const keyFaults: string[] = [];
 if (signs) {
-  if (keyFile && !isAbsolute(keyFile)) problems.push("HYPERODDS_FORECAST_KEY_FILE must be an absolute path.");
+  if (keyFile && !isAbsolute(keyFile))
+    keyFaults.push("HYPERODDS_FORECAST_KEY_FILE must be an absolute path.");
   if (keyFile && envKey)
-    problems.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
+    keyFaults.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
   const envFault = envKey && envKeyProblem(envKey);
-  if (envFault) problems.push(envFault);
+  if (envFault) keyFaults.push(envFault);
+  problems.push(...keyFaults);
   if (!/^\d{1,6}$/.test(limit) || Number(limit) < 1)
     problems.push("HYPERODDS_FORECAST_LIMIT must be a whole number of forecasts, from 1 to 999999.");
   // Answers link a forecaster's public record only on a site known to publish it. A link is no
@@ -117,7 +122,8 @@ if (signs) {
 const forecastsOff = problems[0];
 if (forecastsOff)
   log(`${forecastsOff} The bridge refuses forecasts until that is fixed; the market tools work as usual.`);
-const keys = signs && !forecastsOff ? { env: envKey, file: keyFile, path: keyPath(), log } : undefined;
+const keys =
+  signs && keyFaults.length === 0 ? { env: envKey, file: keyFile, path: keyPath(), log } : undefined;
 // The key file is read again for each forecast, so a problem with it can be fixed without a restart.
 const keyFault = keys && keyProblem(keys);
 if (keyFault)
