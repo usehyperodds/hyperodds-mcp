@@ -291,7 +291,7 @@ describe("hyperodds-mcp", () => {
       assert.equal(signing.code, 0, value);
       assert.equal(
         signing.stderr,
-        "hyperodds-mcp: HYPERODDS_FORECAST_SIGNING must be on or true, off or false, in any case, or empty for on. The bridge refuses forecasts until that is fixed; the market tools work as usual.\n",
+        "hyperodds-mcp: HYPERODDS_FORECAST_SIGNING must be on or true, off or false, or empty for on, in any letter case. The bridge refuses forecasts until that is fixed; the market tools work as usual.\n",
         value,
       );
     }

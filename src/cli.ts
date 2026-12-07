@@ -26,7 +26,7 @@ Environment:
                               made on the first forecast, kept in ${keyPath()})
   HYPERODDS_FORECAST_KEY_FILE absolute path of a file that holds that key, instead
   HYPERODDS_FORECAST_SIGNING  off or false to leave forecasts unsigned, for a sign link; on, true
-                              or empty to sign them here (default on), in any case
+                              or empty to sign them here (default on), in any letter case
   HYPERODDS_FORECAST_LIMIT    most forecasts signed in a session, from start to exit
                               (default ${FORECAST_LIMIT})
   HYPERODDS_SITE_URL          site that publishes the server's forecast records, for links to
@@ -94,7 +94,9 @@ if (keyFile && !isAbsolute(keyFile)) problems.push("HYPERODDS_FORECAST_KEY_FILE 
 if (keyFile && envKey) problems.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
 const signing = process.env.HYPERODDS_FORECAST_SIGNING ?? "";
 if (!["", "on", "off", "true", "false"].includes(signing.trim().toLowerCase()))
-  problems.push("HYPERODDS_FORECAST_SIGNING must be on or true, off or false, in any case, or empty for on.");
+  problems.push(
+    "HYPERODDS_FORECAST_SIGNING must be on or true, off or false, or empty for on, in any letter case.",
+  );
 const signs = !["off", "false"].includes(signing.trim().toLowerCase());
 const limitSetting = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
 if (!/^\d{1,6}$/.test(limitSetting) || Number(limitSetting) < 1)

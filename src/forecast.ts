@@ -201,8 +201,8 @@ export const NOT_ADDRESS =
 
 /**
  * Arguments odds_forecast can't take, refused before any key is read or made. Sent on, they would
- * come back as a sign link, or with a misspelt forecaster, be signed here when they were meant for
- * another wallet.
+ * come back as a sign link, and a misspelt forecaster would sign here what was meant for another
+ * wallet.
  */
 export function checkArguments(args: Record<string, unknown>): void {
   const takes = "odds_forecast takes signed, or forecasts with an optional forecaster";

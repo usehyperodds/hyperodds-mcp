@@ -397,10 +397,10 @@ export class Bridge {
       (args.forecaster !== undefined && String(args.forecaster).toLowerCase() !== signer.address)
     )
       return this.send(msg, id, signal);
-    return this.withMade(signer, await this.signHere(msg, id, entries, signer, signal));
+    return this.withMade(signer, await this.signForecasts(msg, id, entries, signer, signal));
   }
 
-  private async signHere(msg: Message, id: Id, entries: Entry[], signer: Signer, signal: AbortSignal) {
+  private async signForecasts(msg: Message, id: Id, entries: Entry[], signer: Signer, signal: AbortSignal) {
     const limit = this.opts.forecastLimit ?? FORECAST_LIMIT;
     if (this.signed + entries.length > limit) {
       const left = limit - this.signed;
@@ -469,7 +469,7 @@ export class Bridge {
 
   /**
    * Signs the forecasts and sends them. A refusal gives back their place under the session limit.
-   * An answer lost on the way can follow a recording, so the same signed message goes once more:
+   * A lost answer doesn't mean nothing was recorded, so the same signed message goes once more:
    * Hyperodds answers it with what it recorded the first time and never enters it twice.
    */
   private async sign(msg: Message, id: Id, entries: Named[], signer: Signer, signal: AbortSignal) {

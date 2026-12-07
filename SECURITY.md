@@ -25,7 +25,7 @@ Polymarket, Kalshi or other third parties belong with them.
 The bridge keeps the forecaster key in `~/.config/hyperodds/forecaster.key` on macOS and Linux
 (`$XDG_CONFIG_HOME/hyperodds/forecaster.key` when it is set), and in
 `%APPDATA%\hyperodds\forecaster.key` on Windows. It makes the file with mode 600, in a folder with
-mode 700. When the folder is missing, it makes it, along with any missing folder above it, such as
+mode 700. When the folder is missing, the bridge makes it and any missing folder above it, such as
 `~/.config` or the folder `$XDG_CONFIG_HOME` names, each with mode 700.
 
 On macOS and Linux, the bridge opens the file without following a link and without waiting on a

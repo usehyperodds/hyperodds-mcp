@@ -20,7 +20,7 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - An HTTP 429 that comes without a JSON-RPC answer says how long Hyperodds asks to wait, from its
   `Retry-After` header.
 - The error for a wrong `HYPERODDS_FORECAST_SIGNING` lists what it takes: `on` or `true`, `off` or
-  `false`, in any case, or empty for `on`.
+  `false`, or empty for `on`, in any letter case.
 - The npm package includes this changelog and SECURITY.md, which the README links.
 
 ### Fixed
@@ -40,8 +40,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - A last line without a newline is read when the client closes the connection. It was dropped.
 - A 202 answer to a notification with a JSON content type and an empty body is no longer logged as
   an answer that is not valid JSON.
-- With `HYPERODDS_FORECAST_LIMIT=1`, the session limit reads "at most 1 forecast", where it said
-  "1 forecasts". The log line for a request from the server no longer reads
+- With `HYPERODDS_FORECAST_LIMIT=1`, the refusal at the session limit reads "at most 1 forecast",
+  where it said "1 forecasts". The log line for a request from the server no longer reads
   `a "elicitation/create" request`.
 - Forecasts are signed at most 2 minutes ahead of this computer's clock, the most Hyperodds
   accepts. The bridge allowed 10 minutes, so after a call was cancelled while the clock ran fast,

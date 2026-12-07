@@ -194,7 +194,6 @@ const DEV_ACCOUNTS: ReadonlySet<string> = new Set([
   "0xa0ee7a142d267c1f36714e4a8f75612f20a79720",
 ]);
 
-/** Why a key won't do. */
 type Unusable = "notKey" | "outOfRange" | "known";
 
 function parse(text: string): Signer | Unusable {
