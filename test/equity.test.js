@@ -534,6 +534,28 @@ test("says the forecast may already be recorded when both answers are lost, and 
   assert.match(h.out[1].result.content[0].text, /has signed 1 since your client started it/);
 });
 
+test("says the forecast may already be recorded when the first answer is lost and the resend is refused", async () => {
+  let sends = 0;
+  const h = harness({
+    forecastLimit: 1,
+    submit: () => {
+      if (sends++ === 0) throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+      return new Response("<html>maintenance</html>", {
+        status: 503,
+        headers: { "content-type": "text/html" },
+      });
+    },
+  });
+  await h.send(call(ENTRY));
+  assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 2);
+  assert.equal(
+    h.out[0].result.content[0].text,
+    "test replied HTTP 503 with no JSON-RPC response. The bridge lost the first answer to this equity forecast and was refused when it sent it again, so it may already be recorded. Check this computer's forecaster in odds_equity_record before entering it again.",
+  );
+  await h.send(call(ENTRY, 2));
+  assert.match(h.out[1].result.content[0].text, /has signed 1 since your client started it/);
+});
+
 test("answers within 55 seconds of the call when the draft came slowly and the signed send got no answer", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const sent = [];

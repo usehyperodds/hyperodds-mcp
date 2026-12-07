@@ -53,9 +53,11 @@ interface Message {
 
 /**
  * What came of signed forecasts sent to the server: its answer, its HTTP refusal, or neither, when
- * the bridge sent them twice or had too little time left to send them again.
+ * the first answer was lost. Then `resent` says what came of sending them again: that answer lost
+ * too, or refused; false with too little time left to send them again.
  */
-type Sent = { answer: Message | null } | { refused: string } | { lost: string; resent: boolean };
+type Resent = "lost" | "refused" | false;
+type Sent = { answer: Message | null } | { refused: string } | { lost: string; resent: Resent };
 
 /**
  * The person's answer to a confirmation, none before too little of the call's time was left, the
@@ -197,12 +199,15 @@ const theseForecasts = (n: number) => (n === 1 ? "this forecast" : `these ${n} f
 const nothingEntered = (why: string) =>
   why.startsWith("Nothing was entered") ? why : `Nothing was entered. ${why}`;
 
-/** Why forecasts whose answers were all lost may be recorded, and where to look first. */
-function lost(why: string, resent: boolean, n: number, what: string, where: string): string {
+/** Why forecasts whose first answer was lost may be recorded, and where to look first. */
+function lost(why: string, resent: Resent, n: number, what: string, where: string): string {
   const [it, them] = n === 1 ? ["it", "it"] : ["they", "them"];
-  const how = resent
-    ? `sent ${what} twice and lost both answers`
-    : `lost the answer to ${what} with too little time left to send ${them} again`;
+  const how =
+    resent === "lost"
+      ? `sent ${what} twice and lost both answers`
+      : resent === "refused"
+        ? `lost the first answer to ${what} and was refused when it sent ${them} again`
+        : `lost the answer to ${what} with too little time left to send ${them} again`;
   return `${why} The bridge ${how}, so ${it} may already be recorded. Check ${where} before entering ${them} again.`;
 }
 
@@ -827,7 +832,8 @@ export class Bridge {
       if (call.signal.aborted) throw error;
       const why = failureText(error, this.opts);
       // A refusal of the resend doesn't undo the first send, which may have been recorded.
-      if (resend) return { lost: why, resent: true };
+      if (resend)
+        return { lost: why, resent: error instanceof Failure && error.refused ? "refused" : "lost" };
       if (error instanceof Failure && error.refused) return { refused: why };
       if (this.left(call.deadline) < RESEND_MS) return { lost: why, resent: false };
       this.opts.log(`${why} Sending the same signed message again.`);

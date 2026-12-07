@@ -116,11 +116,11 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - When the answer to a signed forecast from `odds_forecast` or `odds_equity_forecast` is lost to a
   timeout, a dropped connection or a gateway's 502, 504, 520 or 524, the bridge sends the same
   signed message once more. Hyperodds records it once and answers with what it recorded. If the
-  second answer is lost too, the tool error says the forecast may already be recorded and where to
-  check before entering it again: the pending count in `odds_forecast_record`, or this computer's
-  forecaster in `odds_equity_record`. The first send has 30 seconds and the resend 20. Until now the
-  call failed like any other, and entering the forecast again could put it in the public record
-  twice.
+  second answer is lost too, or the resend is refused, the tool error says the forecast may already
+  be recorded and where to check before entering it again: the pending count in
+  `odds_forecast_record`, or this computer's forecaster in `odds_equity_record`. The first send has
+  30 seconds and the resend 20. Until now the call failed like any other, and entering the forecast
+  again could put it in the public record twice.
 - A call to `odds_forecast` or `odds_equity_forecast` is answered within 55 seconds of its arrival,
   before the MCP SDK's client gives up on it at 60. Reading the markets or the equity draft, the
   person's confirmation and the sends all count toward that time. The reads and the confirmation

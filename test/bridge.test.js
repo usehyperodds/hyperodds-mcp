@@ -1396,6 +1396,68 @@ describe("forecasts signed on this computer", () => {
     assert.deepEqual(slow.out, []);
   });
 
+  test("says forecasts may already be recorded when the first answer is lost and the resend is refused", async () => {
+    const frozen = 1763719200_000;
+    const refusals = {
+      429: [
+        () =>
+          new Response("slow down", {
+            status: 429,
+            headers: { "content-type": "text/plain", "retry-after": "17" },
+          }),
+        "Hyperodds replied HTTP 429, too many requests. Try again in 17 seconds.",
+      ],
+      503: [
+        () =>
+          new Response("<html>maintenance</html>", { status: 503, headers: { "content-type": "text/html" } }),
+        "Hyperodds replied HTTP 503 with no JSON-RPC response.",
+      ],
+    };
+    for (const [status, [refusal, why]] of Object.entries(refusals)) {
+      const server = standIn({ now: () => frozen });
+      let sends = 0;
+      const h = harness(
+        (body) => {
+          if (isRead(body)) return json(server.answer(body));
+          if (sends++ === 0) throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+          return refusal();
+        },
+        undefined,
+        "Hyperodds",
+        {
+          keys: { env: KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+          forecastLimit: 2,
+          now: () => frozen,
+        },
+      );
+      const call = (id, forecasts) => ({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "odds_forecast", arguments: { forecasts } },
+      });
+      await h.send(call(1, ten.slice(0, 2)));
+      assert.equal(h.sent.length, 2, status);
+      assert.deepEqual(h.sent[1].body, h.sent[0].body, status);
+      assert.deepEqual(
+        h.out[0].result,
+        {
+          content: [
+            {
+              type: "text",
+              text: `${why} The bridge lost the first answer to these 2 forecasts and was refused when it sent them again, so they may already be recorded. Check the pending count in odds_forecast_record before entering them again.`,
+            },
+          ],
+          isError: true,
+        },
+        status,
+      );
+      // The first send may have been recorded, so they keep their place under the session limit.
+      await h.send(call(2, [ten[2]]));
+      assert.match(h.out[1].result.content[0].text, /has signed 2 since your client started it\./, status);
+    }
+  });
+
   test("gives the resend what the delivery's time leaves, so both sends end well inside a minute", async (t) => {
     const server = standIn();
     const silent = (body) => (isRead(body) ? json(server.answer(body)) : new Promise(() => {}));
