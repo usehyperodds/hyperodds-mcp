@@ -344,7 +344,7 @@ don't count toward it, but the `odds_fair` read the bridge makes for each market
 does. Every request, tool call or not, also counts toward a rate limit of 5 a
 second, with bursts of up to 30. The bridge reads markets four at a time, paced to stay inside that
 limit with room for the forecast itself, so a forecast of 50 markets takes about 5 seconds; a read
-refused for the rate goes again, three times at most. Forecasts have limits of their own: each forecaster can make 10
+refused for the rate is tried again after a pause, up to three tries in all. Forecasts have limits of their own: each forecaster can make 10
 forecast calls a minute and enter 1,000 forecasts a day, and an IP address 2,000 a day. With signing
 off, an IP address can ask for 600 sign links an hour. Past any limit, the server answers with an
 error that names it.

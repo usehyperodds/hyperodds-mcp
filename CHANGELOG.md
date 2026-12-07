@@ -50,8 +50,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - With signing on, both forecast tools' descriptions say to keep sign links and claims private, as
   the hosted description of `odds_equity_forecast` does: a forecast that names another wallet still
   gets both.
-- The confirmation for an equity forecast gives its cutoff in New York time and UTC, where it showed
-  an ISO timestamp.
+- The confirmation for an equity forecast gives its settlement time in New York time and UTC, where
+  it showed an ISO timestamp. Entries close an hour before that time.
 - An HTTP error that comes without a JSON-RPC answer, such as a 429 or a 503, says how long
   Hyperodds asks to wait, from its `Retry-After` header.
 - When the client closes stdin, the bridge reads nothing more, lets the calls already under way
@@ -164,7 +164,7 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   about the 30th market Hyperodds refused a read, or the forecast itself, as too many requests. It
   now reads four at a time, paced to leave room for the signed forecast and the client's own calls,
   so 50 markets take about 5 seconds. A read refused for the rate, with a JSON-RPC error or a bare
-  HTTP 429, goes again, three times at most.
+  HTTP 429, is tried again after a pause, up to three tries in all.
 - A read that fails before anything is signed, of a market's names or of an equity draft, is a tool
   error that starts with "Nothing was entered" and says why: a 429 or a 503, a dropped connection or
   a timeout. It was a JSON-RPC error.

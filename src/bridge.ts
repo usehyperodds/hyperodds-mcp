@@ -726,8 +726,8 @@ export class Bridge {
 
   /**
    * One of the bridge's own reads before signing, paced to leave SPARE requests of the server's
-   * rate limit, and sent again when the server refuses it for the rate, three times at most, all by
-   * `by`. Throws a Failure when it gets no answer.
+   * rate limit, and tried again after a pause when the server refuses it for the rate, up to three
+   * tries in all, each by `by`. Throws a Failure when it gets no answer.
    */
   private async read(msg: Message, call: Call, by: number): Promise<Message | null> {
     for (let tries = 1; ; tries++) {
