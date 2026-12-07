@@ -1525,7 +1525,7 @@ describe("forecasts signed on this computer", () => {
           content: [
             {
               type: "text",
-              text: "Nothing was entered: too little was left of the minute MCP clients commonly allow a call to send this forecast and wait for the answer.",
+              text: "Nothing was entered: nobody answered the confirmation in time. It was withdrawn while enough of the minute MCP clients commonly allow a call was left to send this forecast and wait for the answer.",
             },
           ],
           isError: true,

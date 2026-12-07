@@ -58,10 +58,10 @@ interface Message {
 type Sent = { answer: Message | null } | { refused: string } | { lost: string; resent: boolean };
 
 /**
- * The person's answer to a confirmation, the client gone before one came, or too little time left
- * of the call to send the forecasts.
+ * The person's answer to a confirmation, none before too little of the call's time was left, the
+ * client gone before one came, or too little time left of the call to send the forecasts.
  */
-type Decision = "accepted" | "declined" | "closed" | "late";
+type Decision = "accepted" | "declined" | "unanswered" | "closed" | "late";
 
 /** A request from the client being answered: cancelled through its signal, due by its deadline. */
 interface Call {
@@ -208,6 +208,8 @@ function lost(why: string, resent: boolean, n: number, what: string, where: stri
 
 function unconfirmed(decision: Decision, what: string): string {
   if (decision === "closed") return "Nothing was entered: the client closed before the person answered.";
+  if (decision === "unanswered")
+    return `Nothing was entered: nobody answered the confirmation in time. It was withdrawn while enough of the minute MCP clients commonly allow a call was left to send ${what} and wait for the answer.`;
   if (decision === "late")
     return `Nothing was entered: too little was left of the minute MCP clients commonly allow a call to send ${what} and wait for the answer.`;
   return `Nothing was entered: the person did not confirm ${what}.`;
@@ -219,7 +221,7 @@ const seconds = (ms: number) => (ms < 1000 ? `${ms / 1000} seconds` : duration(M
 /** Settles the questions still open when the client closes: no answer can come. */
 const CLOSED: Message = {};
 /** Settles a question the person left open until too little of the call's time was left. */
-const LATE: Message = {};
+const UNANSWERED: Message = {};
 /** Why a read before signing didn't go out. */
 const NO_TIME = "too little was left of the minute MCP clients commonly allow a call.";
 
@@ -904,7 +906,7 @@ export class Bridge {
       this.asked.set(id, done);
       timer = setTimeout(() => {
         withdraw();
-        done(LATE);
+        done(UNANSWERED);
       }, waitMs);
       // The tool call is gone, so the question goes too.
       const cancel = () => {
@@ -926,7 +928,7 @@ export class Bridge {
     try {
       const reply = await answer;
       if (reply === CLOSED) return "closed";
-      if (reply === LATE) return "late";
+      if (reply === UNANSWERED) return "unanswered";
       return reply.result?.action === "accept" ? "accepted" : "declined";
     } finally {
       clearTimeout(timer);
