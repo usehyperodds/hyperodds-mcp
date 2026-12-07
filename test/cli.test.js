@@ -305,8 +305,14 @@ describe("hyperodds-mcp", () => {
     const help = (await run("", {}, ["--help"])).lines.join("\n");
     // The key's path with the home folder as ~, as everywhere but the server log.
     const home = mkdtempSync(join(config, "help-"));
-    const homeHelp = (await run("", { HOME: home, XDG_CONFIG_HOME: undefined }, ["--help"])).lines.join("\n");
-    assert.match(homeHelp, /kept in ~\/\.config\/hyperodds\/forecaster\.key\)/);
+    // Windows takes the home folder from USERPROFILE and the key's folder from APPDATA.
+    const homeEnv = { HOME: home, USERPROFILE: home, APPDATA: undefined, XDG_CONFIG_HOME: undefined };
+    const homeHelp = (await run("", homeEnv, ["--help"])).lines.join("\n");
+    const keyHelp =
+      process.platform === "win32"
+        ? join("~", "AppData", "Roaming", "hyperodds")
+        : join("~", ".config", "hyperodds");
+    assert.ok(homeHelp.includes(`kept in ${join(keyHelp, "forecaster.key")})`), homeHelp);
     assert.ok(!homeHelp.includes(home));
     assert.match(help, /HYPERODDS_MCP_URL/);
     assert.ok(help.startsWith(`hyperodds-mcp ${version}\n`));
@@ -366,7 +372,7 @@ describe("hyperodds-mcp", () => {
       // The config folder is missing, as on a first run.
       const xdg = join(home, "config");
       const r = await session(
-        { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: xdg, HOME: home },
+        { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: xdg, HOME: home, USERPROFILE: home },
         [forecast(1, { forecasts })],
         1,
       );
@@ -379,7 +385,7 @@ describe("hyperodds-mcp", () => {
       const made = (where) =>
         `Made forecaster ${structuredContent.forecaster} and saved its key to ${where}. Back up that file: whoever holds it can forecast under this address, and without it no one can add to its record.`;
       assert.equal(r.stderr, `hyperodds-mcp: ${made(path)}\n`);
-      assert.equal(content[2].text, made("~/config/hyperodds/forecaster.key"));
+      assert.equal(content[2].text, made(join("~", "config", "hyperodds", "forecaster.key")));
       if (process.platform !== "win32") {
         assert.equal(statSync(xdg).mode & 0o777, 0o700);
         assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);

@@ -298,7 +298,7 @@ test("the call that makes the forecaster key says where it went and to back it u
   assert.equal(h.out[0].result.structuredContent.status, "recorded");
   assert.equal(
     h.out[0].result.content.at(-1).text,
-    `Made forecaster ${forecaster} and saved its key to ~/made/hyperodds/forecaster.key. Back up that file: whoever holds it can forecast under this address, and without it no one can add to its record.`,
+    `Made forecaster ${forecaster} and saved its key to ${join("~", "made", "hyperodds", "forecaster.key")}. Back up that file: whoever holds it can forecast under this address, and without it no one can add to its record.`,
   );
   await h.send(call(ENTRY, 2));
   assert.doesNotMatch(JSON.stringify(h.out[1]), /Made forecaster/);
