@@ -175,6 +175,14 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   rules or model version, are still refused, now with an error that says to update
   `@hyperodds/mcp` in place of a generic mismatch.
 
+### Added
+
+- An Outcome agent kit in `examples/outcome`. It researches Outcome's HIP-4 markets with
+  `odds_markets`, `odds_fair` and `fetch`, and proposes one order within configured size and price
+  limits. A separate command places it through Outcome's SDK, `@outcome.xyz/hip4` 1.4.0, only with
+  `--submit`, a key from the environment and a typed confirmation. Every order carries a required
+  builder address, Outcome's builder code by default, with optional sub-builders.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

@@ -1,0 +1,14 @@
+{
+  "builder": {
+    "address": "0xab5dbc057628bc18523c4cdfc0e1e2ebdbecb704",
+    "fee": 0,
+    "subBuilders": []
+  },
+  "limits": {
+    "maxShares": 100,
+    "maxOrderUsd": 5,
+    "maxPrice": 0.9
+  },
+  "minEdgePts": 1,
+  "timeInForce": "FAK"
+}

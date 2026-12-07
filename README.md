@@ -102,6 +102,11 @@ or MCP Registry entry does not refresh ChatGPT's saved catalog.
 a Vercel AI SDK scanner and a Virtuals GAME research worker. They default to research and proposals;
 a separate command requires `--submit` to sign and enter an equity forecast.
 
+The [Outcome agent kit](https://github.com/usehyperodds/hyperodds-mcp/tree/main/examples/outcome)
+researches Outcome's markets with these tools: fair line, settlement source, book and edge after
+fees. It proposes one order within your limits. Its order command places that order through
+Outcome's TypeScript SDK only with `--submit`, a key from your environment and your typed `yes`.
+
 ## Tools
 
 | Tool                        | Input                                                                                                                                                                                       | Output                                                                                                                                                                                                               |
