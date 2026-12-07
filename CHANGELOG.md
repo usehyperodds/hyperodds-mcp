@@ -41,7 +41,7 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   only the record links; forecasts are entered as usual. It refused every forecast.
 - Record links keep the path of `HYPERODDS_SITE_URL`: with `https://example.com/base/`, a
   forecaster's record is at `https://example.com/base/forecasts/<address>`. The bridge kept only
-  the origin.
+  the origin. A query or fragment in it is dropped, as before.
 - With signing on, `odds_equity_record` with no contract, address or draft reads this computer's
   forecaster, as `odds_forecast_record` with no address does.
 - With signing on, the description of `odds_forecast` says that `signed` is for forecasts signed
@@ -117,12 +117,13 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   how far the clock is behind. It used to sign a time Hyperodds then refused, with an explanation
   that blamed the clock being ahead or another app using the key.
 - When the answer to a signed forecast from `odds_forecast` or `odds_equity_forecast` is lost to a
-  timeout, a dropped connection or a gateway's 502 or 504, the bridge sends the same signed message
-  once more. Hyperodds records it once and answers with what it recorded. If the second answer is
-  lost too, the tool error says the forecast may already be recorded and where to check before
-  entering it again: the pending count in `odds_forecast_record`, or this computer's forecaster in
-  `odds_equity_record`. The first send has 30 seconds and the resend 20. Until now the call failed
-  like any other, and entering the forecast again could put it in the public record twice.
+  timeout, a dropped connection or a gateway's 502, 504, 520 or 524, the bridge sends the same
+  signed message once more. Hyperodds records it once and answers with what it recorded. If the
+  second answer is lost too, the tool error says the forecast may already be recorded and where to
+  check before entering it again: the pending count in `odds_forecast_record`, or this computer's
+  forecaster in `odds_equity_record`. The first send has 30 seconds and the resend 20. Until now the
+  call failed like any other, and entering the forecast again could put it in the public record
+  twice.
 - A call to `odds_forecast` or `odds_equity_forecast` is answered within 55 seconds of its arrival,
   before the MCP SDK's client gives up on it at 60. Reading the markets or the equity draft, the
   person's confirmation and the sends all count toward that time. The reads and the confirmation

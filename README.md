@@ -219,8 +219,8 @@ the error starts with "Nothing was entered". A refusal from Hyperodds comes as H
 
 If the answer to a signed forecast from `odds_forecast` or `odds_equity_forecast` is lost on the
 way, to a dropped connection or a timeout, the bridge sends the same signed message once more, and
-Hyperodds records it only once. A gateway's 502 or 504 counts as lost too, since the server behind
-it may have recorded the forecast. The first send has 30 seconds and the second 20.
+Hyperodds records it only once. A gateway's 502, 504, 520 or 524 counts as lost too, since the
+server behind it may have recorded the forecast. The first send has 30 seconds and the second 20.
 
 Each forecast call is answered within 55 seconds of its arrival, inside the minute the MCP SDK's
 client waits for a call. Reading the markets or the equity draft, your confirmation and the sends
@@ -416,6 +416,7 @@ leaves the key file, the log says so at startup and names it.
 `HYPERODDS_SITE_URL` takes the same URLs as `HYPERODDS_MCP_URL`: https, or plain http only on this
 computer, since its links appear in answers. Links keep its path, so with
 `https://example.com/hyperodds` a record is at `https://example.com/hyperodds/forecasts/<address>`.
+A query or fragment in it is dropped.
 One the bridge can't use costs only the links: the log says so at startup, and forecasts are
 entered as usual.
 
