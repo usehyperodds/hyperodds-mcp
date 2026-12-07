@@ -1388,6 +1388,122 @@ describe("forecasts signed on this computer", () => {
     );
   });
 
+  test("answers a call within 55 seconds of its arrival, whatever its reads and the person took", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const server = standIn();
+    const after = (ms, answer) => new Promise((r) => setTimeout(() => r(answer()), ms));
+    const bridge = (handle, more = {}) =>
+      harness(handle, undefined, "Hyperodds", {
+        keys: { env: KEY, path: join(work, String(++homes), "forecaster.key"), log: () => {} },
+        clock: () => Date.now(),
+        ...more,
+      });
+    const call = (id, forecasts) =>
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "odds_forecast", arguments: { forecasts } },
+      });
+    /** Runs the clock until the call is answered, and resolves with how long that took, and the answer. */
+    async function answered(h, id) {
+      const start = Date.now();
+      for (;;) {
+        for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+        const answer = h.out.find((m) => m.id === id && m.method === undefined);
+        if (answer || Date.now() - start > 120_000) return { ms: Date.now() - start, answer };
+        t.mock.timers.tick(100);
+      }
+    }
+    const signedSends = (h) => h.sent.filter((s) => s.body.params?.arguments?.signed).length;
+    const asking = async (h) => {
+      await h.send({ ...initialize, params: { ...initialize.params, capabilities: { elicitation: {} } } });
+      h.out.length = 0;
+    };
+    const lostTwice = (s) =>
+      `Hyperodds did not answer within ${s} seconds. The bridge sent this forecast twice and lost both answers, so it may already be recorded. Check the pending count in odds_forecast_record before entering it again.`;
+
+    // A read answered after 20 seconds, then a server that takes the signed forecast and goes quiet:
+    // the first send gets its 30 seconds, and the resend the 5 left.
+    const slow = bridge((body) =>
+      isRead(body) ? after(20_000, () => json(server.answer(body))) : new Promise(() => {}),
+    );
+    slow.bridge.receive(call(1, [ten[0]]));
+    let r = await answered(slow, 1);
+    assert.equal(r.ms, 55_000);
+    assert.equal(r.answer.result.content[0].text, lostTwice(5));
+    assert.equal(signedSends(slow), 2);
+
+    // The person confirms after 15 seconds: the resend gets the 10 left.
+    const hang = (body) =>
+      body.method === "initialize"
+        ? json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } })
+        : new Promise(() => {});
+    const confirmed = (atMs) => {
+      const h = bridge(withNames(hang));
+      return asking(h).then(() => {
+        h.bridge.receive(call(2, [ten[0]]));
+        setTimeout(
+          () =>
+            h.bridge.receive(
+              JSON.stringify({ jsonrpc: "2.0", id: "hyperodds-mcp-1", result: { action: "accept" } }),
+            ),
+          atMs,
+        );
+        return h;
+      });
+    };
+    const person = await confirmed(15_000);
+    r = await answered(person, 2);
+    assert.equal(r.ms, 55_000);
+    assert.equal(r.answer.result.content[0].text, lostTwice(10));
+
+    // Confirmed with 11 seconds left: the first send gets them, and no time is left for a resend.
+    const late = await confirmed(44_000);
+    r = await answered(late, 2);
+    assert.equal(r.ms, 55_000);
+    assert.equal(signedSends(late), 1);
+    assert.equal(
+      r.answer.result.content[0].text,
+      "Hyperodds did not answer within 11 seconds. The bridge lost the answer to this forecast with too little time left to send it again, so it may already be recorded. Check the pending count in odds_forecast_record before entering it again.",
+    );
+
+    // A person who hasn't answered with 10 seconds left is asked no more, and nothing is signed.
+    const silent = bridge(withNames(hang), { forecastLimit: 1 });
+    await asking(silent);
+    silent.bridge.receive(call(3, [ten[0]]));
+    r = await answered(silent, 3);
+    assert.equal(r.ms, 45_000);
+    assert.deepEqual(silent.out.slice(1), [
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "hyperodds-mcp-1" } },
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        result: {
+          content: [
+            {
+              type: "text",
+              text: "Nothing was entered: too little was left of the minute MCP clients commonly allow a call to send this forecast and wait for the answer.",
+            },
+          ],
+          isError: true,
+        },
+      },
+    ]);
+    assert.equal(signedSends(silent), 0);
+
+    // Quick answers keep their timings: a lost answer is sent again at once.
+    let drop = 1;
+    const quick = bridge((body) => {
+      if (isRead(body) || drop-- <= 0) return json(server.answer(body));
+      throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+    });
+    quick.bridge.receive(call(4, [ten[1]]));
+    r = await answered(quick, 4);
+    assert.equal(r.ms, 0);
+    assert.equal(r.answer.result.structuredContent.status, "recorded");
+  });
+
   test("takes signed: null as left out", async () => {
     const h = signing({}, { env: KEY });
     await h.call(1, "odds_forecast", { signed: null, forecasts: ten.slice(0, 1) });
@@ -1715,6 +1831,25 @@ describe("forecasts signed on this computer", () => {
         assert.equal(h.sent.length, 1);
         assert.equal(h.server.recorded.length, 0);
       }
+    });
+
+    test("signs nothing for a call cancelled as the person accepts", async () => {
+      const h = await confirming(undefined, { forecastLimit: 1 });
+      h.ask(2, one);
+      await reads();
+      h.reply({ id: "hyperodds-mcp-1", result: { action: "accept" } });
+      h.bridge.receive(
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } }),
+      );
+      await h.bridge.idle();
+      assert.equal(h.sent.filter((s) => s.body.params?.arguments?.signed).length, 0);
+      assert.equal(h.out.filter((m) => m.id === 2).length, 0);
+      // Its place under the session limit is free again.
+      h.ask(3, one);
+      await reads();
+      h.reply({ id: "hyperodds-mcp-2", result: { action: "accept" } });
+      await h.bridge.idle();
+      assert.equal(h.out.at(-1).result.structuredContent.status, "recorded");
     });
 
     test("asks nothing of a client that can't show a form", async () => {

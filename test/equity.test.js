@@ -533,6 +533,51 @@ test("says the forecast may already be recorded when both answers are lost, and 
   assert.match(h.out[1].result.content[0].text, /has signed 1 since your client started it/);
 });
 
+test("answers within 55 seconds of the call when the draft came slowly and the signed send got no answer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const sent = [];
+  const out = [];
+  const bridge = new Bridge({
+    url: "https://example.test/mcp",
+    label: "test",
+    write: (message) => out.push(message),
+    log: () => {},
+    userAgent: "test",
+    keys: { env: KEY, path: join(work, "slow-draft", "hyperodds", "forecaster.key"), log: () => {} },
+    now: () => NOW,
+    clock: () => Date.now(),
+    fetch: (_url, init) => {
+      const request = JSON.parse(init.body);
+      sent.push(request);
+      return new Promise((done, fail) => {
+        init.signal.addEventListener("abort", () => fail(init.signal.reason), { once: true });
+        if (request.params.arguments.signed) return;
+        const draft = {
+          jsonrpc: "2.0",
+          id: request.id,
+          result: result(equityDraft(request.params.arguments)),
+        };
+        const answer = new Response(JSON.stringify(draft), {
+          headers: { "content-type": "application/json" },
+        });
+        setTimeout(() => done(answer), 20_000);
+      });
+    },
+  });
+  const start = Date.now();
+  bridge.receive(JSON.stringify(call(ENTRY)));
+  while (out.length === 0) {
+    for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+    if (out.length === 0) t.mock.timers.tick(100);
+  }
+  assert.equal(Date.now() - start, 55_000);
+  assert.equal(sent.filter((m) => m.params.arguments.signed).length, 2);
+  assert.equal(
+    out[0].result.content[0].text,
+    "test did not answer within 5 seconds. The bridge sent this equity forecast twice and lost both answers, so it may already be recorded. Check this computer's forecaster in odds_equity_record before entering it again.",
+  );
+});
+
 test("takes signed: null as left out", async () => {
   const h = harness();
   await h.send(call({ ...ENTRY, signed: null }));

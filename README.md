@@ -164,9 +164,10 @@ deadline again after confirmation. The server's typed data is never used as the 
 
 Requests run side by side, and the server has 30 seconds to answer each one. If one fails or gets no
 answer in time, the client receives a JSON-RPC error that names the cause; a cancelled request is
-dropped. Signed forecasts are the exception: the bridge may send them twice, as
-[Forecasts](#forecasts) explains, within 50 seconds in all, and reports a failure to deliver them as
-a tool error. An answer from the server to a request the bridge didn't send is dropped and logged.
+dropped. Forecasts are the exception. A call to `odds_forecast` or `odds_equity_forecast` is
+answered within 55 seconds of its arrival, everything it waits for included. The bridge may send the
+signed forecasts twice, as [Forecasts](#forecasts) explains, and reports a failure to deliver them
+as a tool error. An answer from the server to a request the bridge didn't send is dropped and logged.
 The bridge takes lines of up to 1 MB from the client and reads answers of up to 8 MB. A longer line
 is dropped, and a longer answer ends its request, each with a JSON-RPC error that says so; the error
 for a line carries the id of the request on it, when the line parses. A notification over 1 MB gets
@@ -174,7 +175,7 @@ no reply, as JSON-RPC requires.
 
 When the client closes stdin, the bridge reads its last line, with or without a newline, and reads
 nothing more. Calls already under way finish and get their answers, each request to the server
-within its 30 seconds and each delivery of signed forecasts within 50. A forecast still waiting for
+within its 30 seconds and each forecast call within its 55. A forecast still waiting for
 your confirmation is cancelled unsigned. Then the bridge exits. SIGTERM and SIGINT end it at once.
 
 ## Reading the numbers
@@ -214,10 +215,14 @@ steps back, the bridge refuses the next one there and says by how much. Wait, or
 If the answer to a signed forecast from `odds_forecast` or `odds_equity_forecast` is lost on the
 way, to a dropped connection or a timeout, the bridge sends the same signed message once more, and
 Hyperodds records it only once. A gateway's 502 or 504 counts as lost too, since the server behind
-it may have recorded the forecast. The first send has 30 seconds and the second 20, so the answer
-comes inside the minute the MCP SDK's client waits for a call. If both answers are lost, the bridge
-says the forecast may already be recorded and where to check before you enter it again, and counts
-it toward the session limit. Any other HTTP error is Hyperodds' answer: the bridge reports it, with
+it may have recorded the forecast. The first send has 30 seconds and the second 20.
+
+Each forecast call is answered within 55 seconds of its arrival, inside the minute the MCP SDK's
+client waits for a call. Reading the markets or the equity draft, your confirmation and the sends
+all count toward that time. The reads and the confirmation end in time to leave the send at least
+10 seconds; with less left, the bridge signs nothing and says so. A lost answer is sent again only
+with 5 seconds or more left. If the answers are lost, the bridge says the forecast may already be
+recorded and where to check before you enter it again, and counts it toward the session limit. Any other HTTP error is Hyperodds' answer: the bridge reports it, with
 the wait Hyperodds asks for in a 429, and sends nothing again. The record itself pays no prizes.
 
 ### Equity research forecasts
@@ -300,9 +305,10 @@ checks of its own:
   bridge shows you each forecast's market title, side, probability and outcome id, and the
   forecaster, before it signs, and enters nothing unless you accept. For an equity forecast, it
   shows the research question with its cutoff in New York time and UTC, the probability of Yes,
-  the contract and its terms hash. Without elicitation forms, your client's prompt to approve the
-  tool call is the only confirmation, so keep approval on for both forecast tools if you want to see
-  each forecast before it is entered.
+  the contract and its terms hash. The question stays open until 10 seconds before the call's 55
+  are up; then the bridge withdraws it and enters nothing. Without elicitation forms, your client's
+  prompt to approve the tool call is the only confirmation, so keep approval on for both forecast
+  tools if you want to see each forecast before it is entered.
 - **It signs at most 200 forecasts a session**, from when your client starts the bridge until it
   stops it. Set `HYPERODDS_FORECAST_LIMIT` to change that. Forecasts the server refuses don't count.
 
