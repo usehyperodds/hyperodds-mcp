@@ -1106,7 +1106,7 @@ export class Bridge {
  * The home folder in a message, as ~, or as $HOME inside a quoted path, where a shell would leave
  * ~ as it is, so the commands in it still run.
  */
-function withoutHome(text: string, home: string): string {
+export function withoutHome(text: string, home: string): string {
   if (home.length < 2) return text;
   const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return text.replace(new RegExp(`(")?${escaped}(?=[\\\\/",\\s]|$)`, "g"), (_, quote) =>

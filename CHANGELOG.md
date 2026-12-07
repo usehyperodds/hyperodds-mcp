@@ -25,6 +25,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - A `HYPERODDS_FORECAST_KEY` or `HYPERODDS_FORECAST_KEY_FILE` that is set but empty, as a settings
   form may leave it, is named in the server log at startup with the key file the bridge signs with
   instead. It was taken as not set without a word.
+- `--help` shows the key file's path with the home folder as `~`, like the bridge's other output
+  outside the server log.
 - A wrong `HYPERODDS_FORECAST_LIMIT` or `HYPERODDS_FORECAST_SIGNING` refuses forecasts but leaves
   the key, so `odds_forecast_record` and `odds_equity_record` still read this computer's forecaster.
   Any wrong forecast setting made them refuse to.

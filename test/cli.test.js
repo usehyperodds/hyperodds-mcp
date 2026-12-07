@@ -298,6 +298,11 @@ describe("hyperodds-mcp", () => {
   test("prints its version and usage, and refuses a bad argument or server", async () => {
     assert.deepEqual((await run("", {}, ["--version"])).lines, [version]);
     const help = (await run("", {}, ["--help"])).lines.join("\n");
+    // The key's path with the home folder as ~, as everywhere but the server log.
+    const home = mkdtempSync(join(config, "help-"));
+    const homeHelp = (await run("", { HOME: home, XDG_CONFIG_HOME: undefined }, ["--help"])).lines.join("\n");
+    assert.match(homeHelp, /kept in ~\/\.config\/hyperodds\/forecaster\.key\)/);
+    assert.ok(!homeHelp.includes(home));
     assert.match(help, /HYPERODDS_MCP_URL/);
     assert.ok(help.startsWith(`hyperodds-mcp ${version}\n`));
     assert.ok(help.includes(`npx -y @hyperodds/mcp@${version}\n`));

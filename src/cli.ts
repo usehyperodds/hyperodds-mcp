@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
-import { Bridge, FORECAST_LIMIT } from "./bridge.js";
+import { Bridge, FORECAST_LIMIT, withoutHome } from "./bridge.js";
 import { envKeyProblem, keyPath, keyProblem, takeKey } from "./key.js";
 import { Lines } from "./lines.js";
 import { proxyNote } from "./proxy.js";
@@ -23,7 +24,7 @@ Environment:
   HYPERODDS_MCP_URL           server to forward to, https or on this computer
                               (default ${DEFAULT_URL})
   HYPERODDS_FORECAST_KEY      private key made for forecasts, 64 hex digits (default: the key
-                              made on the first forecast, kept in ${keyPath()})
+                              made on the first forecast, kept in ${withoutHome(keyPath(), homedir())})
   HYPERODDS_FORECAST_KEY_FILE absolute path of a file that holds that key, instead
   HYPERODDS_FORECAST_SIGNING  off or false to leave forecasts unsigned, for a sign link; on, true
                               or empty to sign them here (default on), in any letter case
