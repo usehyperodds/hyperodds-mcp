@@ -110,3 +110,5 @@ jobs:
     uses: ./.github/workflows/registry.yml
     with:
       tag: ${{ github.ref_name }}
+    # Without it the registry login read an empty key on the v0.3.1 tag run.
+    secrets: inherit
