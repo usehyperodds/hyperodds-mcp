@@ -313,6 +313,8 @@ export class Bridge {
   /** The bridge's own requests to the client, by id. */
   private readonly asked = new Map<Id, (answer: Message) => void>();
   private asks = 0;
+  /** The bridge's requests it withdrew, whose answers may still come. */
+  private readonly withdrawn = new Set<Id>();
   /** The client has closed its side, so it can answer nothing more. */
   private ended = false;
   /** The bridge's own reads from the server, for the names a forecast signs. */
@@ -365,6 +367,10 @@ export class Bridge {
         const settle = isId(msg.id) ? this.asked.get(msg.id) : undefined;
         // The bridge passes the client no requests from the server, so there is nothing else to answer.
         if (settle) settle(msg);
+        else if (isId(msg.id) && this.withdrawn.delete(msg.id))
+          this.opts.log(
+            "An answer to a confirmation came after the bridge had withdrawn it, and was ignored.",
+          );
         else
           this.opts.log("The client sent an answer to a request it never received; the bridge dropped it.");
         continue;
@@ -396,6 +402,7 @@ export class Bridge {
     this.ended = true;
     for (const [id, settle] of this.asked) {
       this.opts.write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } });
+      this.withdrawn.add(id);
       settle(CLOSED);
     }
     return this.idle();
@@ -888,8 +895,10 @@ export class Bridge {
     if (waitMs <= 0) return "late";
     const { signal } = call;
     const id = `hyperodds-mcp-${++this.asks}`;
-    const withdraw = () =>
+    const withdraw = () => {
       this.opts.write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } });
+      this.withdrawn.add(id);
+    };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const answer = new Promise<Message>((done, fail) => {
       this.asked.set(id, done);

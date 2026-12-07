@@ -1533,6 +1533,15 @@ describe("forecasts signed on this computer", () => {
       },
     ]);
     assert.equal(signedSends(silent), 0);
+    // The person answers once the question is withdrawn: the answer came, too late.
+    silent.bridge.receive(
+      JSON.stringify({ jsonrpc: "2.0", id: "hyperodds-mcp-1", result: { action: "accept" } }),
+    );
+    await silent.bridge.idle();
+    assert.deepEqual(silent.logs, [
+      "An answer to a confirmation came after the bridge had withdrawn it, and was ignored.",
+    ]);
+    assert.equal(signedSends(silent), 0);
 
     // Quick answers keep their timings: a lost answer is sent again at once.
     let drop = 1;
@@ -1962,7 +1971,7 @@ describe("forecasts signed on this computer", () => {
       assert.equal(h.out.at(-1).result.structuredContent.status, "recorded");
     });
 
-    test("waits for the person past the time limit for the server, until the call is cancelled", async () => {
+    test("waits for the person past the time limit for the server, until the call is cancelled, then ignores the answer", async () => {
       const h = await confirming(undefined, { timeoutMs: 50 });
       h.ask(2, one);
       await new Promise((r) => setTimeout(r, 120));
@@ -1984,6 +1993,10 @@ describe("forecasts signed on this computer", () => {
       h.reply({ id: "hyperodds-mcp-2", result: { action: "accept" } });
       assert.equal(h.out.filter((m) => m.id === 3).length, 0);
       assert.equal(h.server.recorded.length, 1);
+      assert.equal(
+        h.logs.at(-1),
+        "An answer to a confirmation came after the bridge had withdrawn it, and was ignored.",
+      );
     });
 
     test("once the client stops sending, cancels its open questions and signs nothing", async () => {
