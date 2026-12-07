@@ -128,7 +128,9 @@ The command works in this order and stops at the first problem, before anything 
    stops here.
 7. It prints the order to sign: market, side, shares, price, the most it can lose, settlement
    source, fair line, builder and sub-builders, account, the signing key's address and the book.
-8. It waits for you to type `yes`. Any other answer signs nothing.
+8. It waits for you to type `yes` in a terminal. Any other answer signs nothing. Without a
+   terminal the command stops before step 3, so an agent in a non-interactive shell cannot place
+   an order.
 9. It signs and sends the order with `placeOrder` and prints Hyperliquid's answer.
 
 The kit only buys. A good-till-cancelled or post-only order can stay on the book: cancel it on

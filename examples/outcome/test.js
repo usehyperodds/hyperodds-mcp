@@ -344,6 +344,17 @@ test("--submit refuses without a usable key, before any request", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("--submit with a valid key still needs a terminal to confirm in", async () => {
+  await refused(
+    run("order.ts", ["53891", "1", "7", "0.65365", "--submit"], {
+      OUTCOME_AGENT_KEY: AGENT_KEY,
+      OUTCOME_ACCOUNT: owner.address,
+    }),
+    /type yes in a terminal/,
+  );
+  assert.equal(calls.length, 0);
+});
+
 test("size and price limits stop an order before any request", async () => {
   await refused(run("order.ts", ["53891", "1", "101", "0.01"]), /more than limits\.maxShares, 100/);
   await refused(run("order.ts", ["53891", "1", "5", "0.95"]), /above limits\.maxPrice, 0\.9/);

@@ -33,6 +33,8 @@ try {
   const limits = orderProblems(order, config);
   if (limits.length) throw new Error([...limits, "Nothing was signed."].join("\n"));
   const signer = send ? readSigner(process.env) : null;
+  if (signer && !process.stdin.isTTY)
+    throw new Error("--submit asks you to type yes in a terminal. Run it in one. Nothing was signed.");
   const { call, client } = await connect();
   const market = await readMarket(call, order.outcome).finally(() => client.close());
   const blocked = marketProblems(market);
