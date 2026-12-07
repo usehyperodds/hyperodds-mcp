@@ -221,7 +221,7 @@ Each forecast call is answered within 55 seconds of its arrival, inside the minu
 client waits for a call. Reading the markets or the equity draft, your confirmation and the sends
 all count toward that time. The reads and the confirmation end in time to leave the send at least
 10 seconds; with less left, the bridge signs nothing and says so. A lost answer is sent again only
-with 5 seconds or more left. If the answers are lost, the bridge says the forecast may already be
+with 3 seconds or more left. If the answers are lost, the bridge says the forecast may already be
 recorded and where to check before you enter it again, and counts it toward the session limit. Any other HTTP error is Hyperodds' answer: the bridge reports it, with
 the wait Hyperodds asks for in a 429, and sends nothing again. The record itself pays no prizes.
 

@@ -126,7 +126,7 @@ export const FORECAST_LIMIT = 200;
  */
 const SEND_MS = 10_000;
 /** The least time left of a call worth sending signed forecasts again after an answer was lost. */
-const RESEND_MS = 5_000;
+const RESEND_MS = 3_000;
 
 const isId = (v: unknown): v is Id => typeof v === "string" || typeof v === "number";
 const isObject = (v: unknown): v is Message => typeof v === "object" && v !== null && !Array.isArray(v);

@@ -109,7 +109,7 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   before the MCP SDK's client gives up on it at 60. Reading the markets or the equity draft, the
   person's confirmation and the sends all count toward that time. The reads and the confirmation
   end in time to leave the send at least 10 seconds, and with less left nothing is signed. A lost
-  answer is sent again only with 5 seconds or more left; otherwise the answer says the forecast may
+  answer is sent again only with 3 seconds or more left; otherwise the answer says the forecast may
   already be recorded. A read that took 20 seconds, followed by a send that got no answer, left the
   client with a timeout at 60 seconds, and the resend was cancelled unseen and still counted toward
   the session limit.
