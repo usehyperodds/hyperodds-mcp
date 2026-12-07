@@ -118,8 +118,9 @@ The command works in this order and stops at the first problem, before anything 
 2. It needs exactly one key, a valid one, and an `OUTCOME_ACCOUNT` that fits it.
 3. It checks that Outcome lists the market and that the market is open.
 4. With an agent key, it checks that the account approved the key and the approval has not lapsed.
-5. It checks that the account approved the builder for at least `builder.fee`. With an agent key,
-   a missing approval stops the command: enable trading on outcome.xyz, which approves Outcome's
+5. When `builder.fee` is above 0, it checks that the account approved the builder for at least
+   that fee. At 0%, Hyperliquid takes the builder code without an approval, so the kit asks for
+   none. Above 0%, with an agent key, a missing approval stops the command: enable trading on outcome.xyz, which approves Outcome's
    builder, or approve it from the account's wallet. With `OUTCOME_PRIVATE_KEY`, the summary lists
    the approval, and once you type `yes` it is signed before the order with the SDK's
    `getBuilderFeeApprovalTypedData` and `submitBuilderFeeApproval`, as its
@@ -164,7 +165,9 @@ to trade is the hard limit.
 Every order carries `builder.address`. Outcome's
 [agent quickstart](https://docs.outcome.xyz/ai/quickstart.md) says orders that carry its builder
 code count toward its [liquidity rewards](https://docs.outcome.xyz/outcome-liquidity-rewards.md),
-from an account that approved the builder. The programme's rules decide eligibility. Hyperodds'
+from an account that approved the builder. At Outcome's 0% fee the kit signs no approval;
+enabling trading on outcome.xyz approves the builder for the account. The programme's rules decide
+eligibility. Hyperodds'
 `odds_outcome_rewards` tool shows what the programme has paid a wallet.
 
 ## Outcome's SDK licence

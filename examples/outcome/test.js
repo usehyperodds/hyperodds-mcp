@@ -494,27 +494,50 @@ describe("submit with a mocked SDK adapter", () => {
     assert.equal(fake.log.length + lapsed.log.length, 0);
   });
 
+  test("a 0% builder code needs no approval", async () => {
+    const fake = venue({ approvedBuilders: async () => assert.fail("no approval lookup at 0%") });
+    const result = await submit(options(fake));
+    assert.equal(result.success, true);
+    assert.ok(!fake.log.some(([name]) => name === "approveBuilder"));
+  });
+
   test("a builder the account has not approved stops an agent key", async () => {
     const fake = venue({ approvedBuilders: async () => [] });
     await assert.rejects(
-      submit(options(fake)),
+      submit(
+        options(fake, {
+          config: parseConfig({
+            ...shipped(),
+            builder: { address: OUTCOME_BUILDER, fee: 10, subBuilders: [] },
+          }),
+        }),
+      ),
       /has not approved builder .* an agent key cannot sign that approval/,
     );
     assert.equal(fake.log.length, 0);
   });
 
-  test("the account's own key approves the builder's maximum fee first, as the SDK documents", async () => {
+  test("above 0%, the account's own key approves the builder's maximum fee first, as the SDK documents", async () => {
     const fake = venue({
       approvedBuilders: async () => [],
       agents: async () => assert.fail("no agent lookup"),
     });
     const printed = [];
-    await submit(options(fake, { signer: ownSigner, print: (text) => printed.push(text) }));
+    await submit(
+      options(fake, {
+        signer: ownSigner,
+        config: parseConfig({
+          ...shipped(),
+          builder: { address: OUTCOME_BUILDER, fee: 10, subBuilders: [] },
+        }),
+        print: (text) => printed.push(text),
+      }),
+    );
     assert.deepEqual(
       fake.log.map(([name, ...rest]) => (name === "approveBuilder" ? [name, ...rest] : name)),
-      ["book", ["approveBuilder", OUTCOME_BUILDER, "0%"], "placeOrder"],
+      ["book", ["approveBuilder", OUTCOME_BUILDER, "0.01%"], "placeOrder"],
     );
-    assert.match(printed[0], /First {7}approves builder .* for a maximum fee of 0%/);
+    assert.match(printed[0], /First {7}approves builder .* for a maximum fee of 0\.01%/);
   });
 
   test("a failed builder approval sends no order", async () => {
@@ -523,7 +546,15 @@ describe("submit with a mocked SDK adapter", () => {
       approveBuilder: async () => ({ success: false, error: "Insufficient balance" }),
     });
     await assert.rejects(
-      submit(options(fake, { signer: ownSigner })),
+      submit(
+        options(fake, {
+          signer: ownSigner,
+          config: parseConfig({
+            ...shipped(),
+            builder: { address: OUTCOME_BUILDER, fee: 10, subBuilders: [] },
+          }),
+        }),
+      ),
       /approval failed: Insufficient balance\. No order/,
     );
     assert.ok(!fake.log.some(([name]) => name === "placeOrder"));
@@ -596,7 +627,7 @@ test("the SDK signs the order action with the builder and sub-builders the confi
     assert.deepEqual(result, { success: true, orderId: "77", status: "filled", shares: "7" });
     assert.deepEqual(
       requests.filter((entry) => entry.path === "/info").map((entry) => entry.body.type),
-      ["extraAgents", "approvedBuilders", "maxBuilderFee", "l2Book"],
+      ["extraAgents", "l2Book"],
     );
     assert.equal(requests.find((entry) => entry.body.type === "l2Book").body.coin, "#538911");
     const sent = requests.find((entry) => entry.path === "/exchange").body;

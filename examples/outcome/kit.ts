@@ -542,10 +542,13 @@ export async function submit(options: {
         `Agent key ${account.address} is ${status.expired ? "no longer" : "not"} approved for account ${trader}. Approve it at https://outcome.xyz/ai/connect. Nothing was signed.`,
       );
   }
-  const approved = (await venue.approvedBuilders(trader)).some(
-    (address) => address.toLowerCase() === builder.toLowerCase(),
-  );
-  const approve = !approved || (await venue.maxBuilderFee(trader, builder)) < fee;
+  // Hyperliquid takes a 0% builder code without an approval, and records none when asked for one.
+  const approve =
+    fee > 0 &&
+    (!(await venue.approvedBuilders(trader)).some(
+      (address) => address.toLowerCase() === builder.toLowerCase(),
+    ) ||
+      (await venue.maxBuilderFee(trader, builder)) < fee);
   if (approve && kind === "agent key")
     throw new Error(
       `Account ${trader} has not approved builder ${builder} for a maximum fee of ${feeRate(fee)}, and an agent key cannot sign that approval. Enable trading on outcome.xyz, which approves Outcome's builder, or approve it from the account's own wallet. Nothing was signed.`,
