@@ -148,7 +148,9 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   so a revision on the same market in the same second is signed later than the last even when the
   file can't be saved, as when a folder has its name. It signed both with the same time, and
   Hyperodds refused the second as out of order. A save that fails is logged once for each reason,
-  where each forecast logged it.
+  where each forecast logged it. A restart still loses times the file couldn't keep, so a quick
+  revision after one can be refused as out of order; the explanation then names the file as the
+  likely cause, where it blamed another app or the clock.
 - The caution goes into a forecast tool's description once, also when Hyperodds' own description
   carries it.
 - Forecasts sent side by side on the same market are signed a second apart and sent in that order,

@@ -797,7 +797,13 @@ export class Bridge {
     }
     const result = recorded?.result;
     if (!result) return recorded;
-    if (result.isError) return { ...recorded, result: explained(result, signable.message.time, serverMs) };
+    // A save tried now tells whether the file lost the times from before a restart: after one, no
+    // save may have been tried yet.
+    if (result.isError)
+      return {
+        ...recorded,
+        result: explained(result, signable.message.time, serverMs, () => !times.save(nowMs)),
+      };
     const page = this.page(`forecasts/${signer.address}`);
     const record = page
       ? `Its public record is ${page}, where each forecast appears after its market's cutoff.`
@@ -1185,8 +1191,11 @@ function signsHere(description: string, localFlow = SIGNS_HERE): string {
 
 type Result = NonNullable<Message["result"]>;
 
-/** A refusal of signed forecasts, with plain words for the two that come from clocks. */
-function explained(result: Result, signedS: number, serverMs: number): Result {
+/**
+ * A refusal of signed forecasts, with plain words for the two that come from clocks. `unsaved` says
+ * whether forecast-times.json can't be saved, which loses the times signed before a restart.
+ */
+function explained(result: Result, signedS: number, serverMs: number, unsaved: () => boolean): Result {
   const refusal = result.structuredContent;
   if (!isRecord(refusal)) return result;
   if (refusal.code === "stale_time")
@@ -1197,7 +1206,9 @@ function explained(result: Result, signedS: number, serverMs: number): Result {
     .map((e) => (e as Json).outcome);
   if (late.length === 0 || !Array.isArray(result.content)) return result;
   const which = late.length === 1 ? `outcome ${late[0]}` : `outcomes ${late.join(", ")}`;
-  const text = `Nothing was entered. Hyperodds already has a forecast from this forecaster on ${which}, signed later than this call's. It came from another app or computer using the same key, or from a clock that was ahead. The forecast signed latest is the one that counts. Check that this computer's clock is right, then enter the forecasts again.`;
+  const text = unsaved()
+    ? `Nothing was entered. Hyperodds already has a forecast from this forecaster on ${which}, signed later than this call's. It was likely signed here before the bridge restarted: the bridge can't save forecast-times.json, where it keeps the time of each forecast it signs. The forecast signed latest is the one that counts. Wait a few seconds, then enter the forecasts again. The server log says why the file can't be saved.`
+    : `Nothing was entered. Hyperodds already has a forecast from this forecaster on ${which}, signed later than this call's. It came from another app or computer using the same key, or from a clock that was ahead. The forecast signed latest is the one that counts. Check that this computer's clock is right, then enter the forecasts again.`;
   return { ...result, content: [...result.content, { type: "text", text }] };
 }
 

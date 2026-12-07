@@ -101,6 +101,14 @@ export class SignedTimes {
     this.free(forecaster, outcomes);
     this.kept[forecaster] ??= {};
     for (const o of outcomes) this.kept[forecaster][o] = Math.max(this.kept[forecaster][o] ?? 0, time);
+    this.save(nowMs);
+  }
+
+  /**
+   * Saves the times kept this session with those in the file, and says whether that worked. A
+   * failure is logged once for each reason.
+   */
+  save(nowMs: number): boolean {
     const nowS = Math.floor(nowMs / 1000);
     const sent = this.read();
     for (const [who, times] of Object.entries(this.kept)) {
@@ -119,6 +127,7 @@ export class SignedTimes {
       // Replaces a link in its place too, rather than write where it leads.
       renameSync(temp, this.file);
       this.unsaved = undefined;
+      return true;
     } catch (error) {
       rmSync(temp, { force: true });
       const why = (error as NodeJS.ErrnoException)?.code ?? (error as Error).message;
@@ -127,6 +136,7 @@ export class SignedTimes {
           `Could not save forecast times to ${this.file} (${why}). The bridge keeps them until it exits, but after a restart a quick revision may be refused as out of order.`,
         );
       this.unsaved = why;
+      return false;
     }
   }
 

@@ -972,6 +972,63 @@ describe("forecasts signed on this computer", () => {
     ]);
   });
 
+  test("after a restart, names forecast-times.json it can't save as the likely cause of an out-of-order refusal", {
+    skip: !posixUser,
+  }, async () => {
+    const frozen = 1763719200_000;
+    const cases = {
+      // Read as no times, so only the save says why.
+      "a folder in its place": (file) => {
+        mkdirSync(file, { recursive: true, mode: 0o700 });
+        return [[`${file} is not a regular file, so the bridge ignores it.`], "EISDIR"];
+      },
+      "a folder it can't write to": (file) => {
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        chmodSync(dirname(file), 0o500);
+        return [[], "EACCES"];
+      },
+    };
+    for (const [name, plant] of Object.entries(cases)) {
+      const h = signing({ now: () => frozen }, { env: KEY }, { now: () => frozen });
+      const file = join(dirname(h.path), "forecast-times.json");
+      const [read, code] = plant(file);
+      await h.call(1, "odds_forecast", { forecasts: [ten[0]] });
+      await h.call(2, "odds_forecast", { forecasts: [{ ...ten[0], probabilityBps: 5000 }] });
+      assert.ok(
+        h.out.every((m) => m.result.structuredContent.status === "recorded"),
+        name,
+      );
+
+      // A new bridge on the same key in the same second, as after a quick restart: the times are gone.
+      const logs = [];
+      const again = harness((body) => json(h.server.answer(body)), undefined, "Hyperodds", {
+        keys: { env: KEY, path: h.path, log: (l) => logs.push(l) },
+        now: () => frozen,
+      });
+      await again.send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "odds_forecast", arguments: { forecasts: [{ ...ten[0], probabilityBps: 6000 }] } },
+      });
+      chmodSync(dirname(file), 0o700);
+      assert.equal(again.sent[0].body.params.arguments.signed.message.time, frozen / 1000, name);
+      assert.equal(
+        again.out[0].result.content[1].text,
+        `Nothing was entered. Hyperodds already has a forecast from this forecaster on outcome ${ten[0].outcome}, signed later than this call's. It was likely signed here before the bridge restarted: the bridge can't save forecast-times.json, where it keeps the time of each forecast it signs. The forecast signed latest is the one that counts. Wait a few seconds, then enter the forecasts again. The server log says why the file can't be saved.`,
+        name,
+      );
+      assert.deepEqual(
+        logs,
+        [
+          ...read,
+          `Could not save forecast times to ${file} (${code}). The bridge keeps them until it exits, but after a restart a quick revision may be refused as out of order.`,
+        ],
+        name,
+      );
+    }
+  });
+
   test("refuses a revision it can't sign later than the last, and says how far the clock is behind", async () => {
     const frozen = 1763719200_000;
     const nowS = frozen / 1000;
