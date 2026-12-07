@@ -930,6 +930,30 @@ describe("forecasts signed on this computer", () => {
     }
   });
 
+  test("keeps forecast times until it exits when the file can't be saved, and says so once", {
+    skip: process.platform === "win32",
+  }, async () => {
+    const frozen = 1763719200_000;
+    const h = signing({ now: () => frozen }, { env: KEY }, { now: () => frozen });
+    const file = join(dirname(h.path), "forecast-times.json");
+    mkdirSync(file, { recursive: true, mode: 0o700 });
+    for (const [id, probabilityBps] of [
+      [1, 4000],
+      [2, 5000],
+      [3, 6000],
+    ])
+      await h.call(id, "odds_forecast", { forecasts: [{ ...ten[0], probabilityBps }] });
+    assert.deepEqual(
+      h.sent.map((s) => s.body.params.arguments.signed.message.time),
+      [frozen / 1000, frozen / 1000 + 1, frozen / 1000 + 2],
+    );
+    assert.ok(h.out.every((m) => m.result.structuredContent.status === "recorded"));
+    assert.deepEqual(h.logs, [
+      `${file} is not a regular file, so the bridge ignores it.`,
+      `Could not save forecast times to ${file} (EISDIR). The bridge keeps them until it exits, but after a restart a quick revision may be refused as out of order.`,
+    ]);
+  });
+
   test("refuses a revision it can't sign later than the last, and says how far the clock is behind", async () => {
     const frozen = 1763719200_000;
     const nowS = frozen / 1000;

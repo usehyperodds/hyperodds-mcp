@@ -209,7 +209,7 @@ signature holds on Hyperodds' mainnet record only. If you forecast a market agai
 signed latest is the one scored; earlier ones stay in the record. The bridge signs each forecast at
 least a second after its last one on the same market, so a quick revision still counts. It keeps
 those times in `forecast-times.json`, in the folder of the key it makes, whichever key it signs
-with. Hyperodds takes no forecast signed more than 2 minutes ahead of its clock, so when this
+with, and in memory until it exits, so revisions stay in order when the file can't be saved. Hyperodds takes no forecast signed more than 2 minutes ahead of its clock, so when this
 computer's clock is 2 minutes or more behind the last forecast on a market, as after the clock
 steps back, the bridge refuses the next one there and says by how much. Wait, or correct the clock.
 

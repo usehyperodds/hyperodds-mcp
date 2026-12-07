@@ -127,6 +127,11 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   the server log before it is replaced, since its times keep a revision later than the last. It was
   replaced without a word. Any problem with the file, such as being over 1 MB, is logged once, where
   each forecast logged it twice.
+- The bridge keeps the time of each forecast it signs in memory as well as in `forecast-times.json`,
+  so a revision on the same market in the same second is signed later than the last even when the
+  file can't be saved, as when a folder has its name. It signed both with the same time, and
+  Hyperodds refused the second as out of order. A save that fails is logged once for each reason,
+  where each forecast logged it.
 - The caution goes into a forecast tool's description once, also when Hyperodds' own description
   carries it.
 - Forecasts sent side by side on the same market are signed a second apart and sent in that order,

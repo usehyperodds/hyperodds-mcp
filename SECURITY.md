@@ -49,7 +49,8 @@ key that holds the time of the last forecast signed on each market, whichever wa
 The bridge reads that file only if it is a regular file of at most 1 MB, opened without following a
 link, and saves it under a new name that it then renames into place, so a link there is replaced,
 never written through. A file it ignores, or one that is not valid JSON or holds entries that are
-not times, is named in the log once and replaced on the next save. The bridge never signs a time
+not times, is named in the log once and replaced on the next save. A save that fails is logged once
+for each reason, and the bridge keeps the times in memory until it exits. The bridge never signs a time
 more than 2 minutes ahead of this computer's clock. When the last time on a market is that far ahead
 or more, it refuses forecasts there and says how far the clock is behind.
 

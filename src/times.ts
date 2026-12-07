@@ -39,8 +39,12 @@ export class SignedTimes {
    * out. The file gets a time only once its call is answered, too late for a call sent beside it.
    */
   private readonly out = new Map<string, { time: number; calls: number }>();
+  /** Every time settled this session, kept as well as saved, so revisions stay in order without the file. */
+  private readonly kept: Sent = {};
   /** The problem with the file last logged. */
   private noted?: string;
+  /** The save failure last logged. */
+  private unsaved?: string;
 
   constructor(
     private readonly file: string,
@@ -57,7 +61,10 @@ export class SignedTimes {
     prepareFolder(dirname(this.file), this.holds);
     const nowS = Math.floor(nowMs / 1000);
     const mine = this.read()[forecaster] ?? {};
-    const last = outcomes.map((o) => Math.max(mine[o] ?? -1, this.out.get(`${forecaster} ${o}`)?.time ?? -1));
+    const kept = this.kept[forecaster] ?? {};
+    const last = outcomes.map((o) =>
+      Math.max(mine[o] ?? -1, kept[o] ?? -1, this.out.get(`${forecaster} ${o}`)?.time ?? -1),
+    );
     const latest = Math.max(-1, ...last);
     // Signed at the cap instead, a revision would tie or trail the last, and Hyperodds would refuse it
     // as if another app had forecast later.
@@ -89,14 +96,17 @@ export class SignedTimes {
     }
   }
 
-  /** Settles a call that may have been recorded, and saves its time. */
+  /** Settles a call that may have been recorded, and saves its time with the others kept. */
   record(forecaster: string, outcomes: number[], time: number, nowMs: number): void {
     this.free(forecaster, outcomes);
+    this.kept[forecaster] ??= {};
+    for (const o of outcomes) this.kept[forecaster][o] = Math.max(this.kept[forecaster][o] ?? 0, time);
     const nowS = Math.floor(nowMs / 1000);
     const sent = this.read();
-    const mine = sent[forecaster] ?? {};
-    for (const o of outcomes) mine[o] = Math.max(mine[o] ?? 0, time);
-    sent[forecaster] = mine;
+    for (const [who, times] of Object.entries(this.kept)) {
+      sent[who] ??= {};
+      for (const [o, t] of Object.entries(times)) sent[who][o] = Math.max(sent[who][o] ?? 0, t);
+    }
     const oldest = nowS - KEEP_S;
     for (const [who, times] of Object.entries(sent)) {
       for (const [o, t] of Object.entries(times)) if (t < oldest) delete times[o];
@@ -108,12 +118,15 @@ export class SignedTimes {
       writeFileSync(temp, JSON.stringify(sent), { mode: 0o600, flag: "wx" });
       // Replaces a link in its place too, rather than write where it leads.
       renameSync(temp, this.file);
+      this.unsaved = undefined;
     } catch (error) {
       rmSync(temp, { force: true });
       const why = (error as NodeJS.ErrnoException)?.code ?? (error as Error).message;
-      this.log(
-        `Could not save forecast times to ${this.file} (${why}). A revision within the same second may be refused.`,
-      );
+      if (why !== this.unsaved)
+        this.log(
+          `Could not save forecast times to ${this.file} (${why}). The bridge keeps them until it exits, but after a restart a quick revision may be refused as out of order.`,
+        );
+      this.unsaved = why;
     }
   }
 
