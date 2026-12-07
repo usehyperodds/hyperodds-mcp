@@ -128,7 +128,7 @@ a separate command requires `--submit` to sign and enter an equity forecast.
 | `odds_activity`             | `window` (`24h`, `7d`)                                                                                                                                                                      | How many wallets trade HIP-4 over a day, a week and each of the last 30 days, and the markets the most wallets traded; counts only, never an address                                                                 |
 | `odds_position`             | `address`, `outcome`, `side` (0 or 1, optional)                                                                                                                                             | One wallet's position on one market as its share page shows it: side, shares, average entry, the price now or at exit and the change, with links to the page and its card                                            |
 | `odds_lighter_snapshot`     | `symbol` (optional: AAPL, AMZN, META, MSFT, NVDA, TSLA, SPY, QQQ)                                                                                                                           | Lighter Robinhood Chain equity perp marks, index, hourly funding, top of book, open interest with units, and source and receipt timestamps                                                                           |
-| `odds_equity_outcomes`      | `symbol` (optional)                                                                                                                                                                         | Ten curated equity research templates, proposed settlement rules, fair probabilities, volatility sensitivity bands and reasons estimates are withheld; these are not listed markets                                  |
+| `odds_equity_outcomes`      | `symbol` (optional)                                                                                                                                                                         | Curated equity research templates, proposed settlement rules, fair probabilities, volatility sensitivity bands and reasons estimates are withheld; these are not listed markets                                      |
 | `odds_equity_hedge`         | `id` (research contract) or `outcome` (listed HIP-4 market); `shares` (whole number, default 100, up to 10,000,000), `side` (0 Yes, 1 No), `holdingHours` (0 to 168), `feeBps` (0 to 1,000) | Research or a listed equity outcome with its Lighter snapshot and theoretical local delta hedge; settlement mismatches withhold estimates and sizing                                                                 |
 | `odds_equity_forecast`      | `contractId`, `probabilityBps` (1–9999), optional `forecaster`; or `signed`                                                                                                                 | One research forecast recorded with local signing on, or an unsigned wallet draft with signing off                                                                                                                   |
 | `odds_equity_record`        | `contractId`, or `address`, or `draft` with optional `claim`; `limit` (up to 100), `offset`                                                                                                 | Durable terms, settlement evidence and post-cutoff forecast context, a forecaster's separate equity record, or draft status                                                                                          |
@@ -166,8 +166,13 @@ Requests run side by side. If one fails or gets no answer within 30 seconds, the
 JSON-RPC error that names the cause; a cancelled request is dropped. The bridge takes lines of up
 to 1 MB from the client and reads answers of up to 8 MB. A longer line is dropped, and a longer
 answer ends its request, each with a JSON-RPC error that says so; the error for a line carries the
-id of the request on it, when the line parses. When the client closes the connection, the bridge
-reads its last line, with or without a newline, then drops what is still in flight and exits.
+id of the request on it, when the line parses. A notification over 1 MB gets no reply, as JSON-RPC
+requires.
+
+When the client closes stdin, the bridge reads its last line, with or without a newline, and reads
+nothing more. Requests it has already sent to the server finish within their 30 seconds and get
+their answers, and a forecast still waiting for your confirmation is cancelled unsigned. Then the
+bridge exits. SIGTERM and SIGINT end it at once.
 
 ## Reading the numbers
 
@@ -199,8 +204,15 @@ signature holds on Hyperodds' mainnet record only. If you forecast a market agai
 signed latest is the one scored; earlier ones stay in the record. The bridge signs each forecast at
 least a second after its last one on the same market, so a quick revision still counts. It keeps
 those times in `forecast-times.json`, in the folder of the key it makes, whichever key it signs
-with. If the answer to a signed forecast is lost on the way, the bridge sends the same signed
-message once more, and Hyperodds records it only once. The record itself pays no prizes.
+with. Hyperodds takes no forecast signed more than 2 minutes ahead of its clock, so when this
+computer's clock is 2 minutes or more behind the last forecast on a market, as after the clock
+steps back, the bridge refuses the next one there and says by how much. Wait, or correct the clock.
+
+If the answer to a signed forecast is lost on the way, to a dropped connection or a timeout, the
+bridge sends the same signed message once more, and Hyperodds records it only once. A gateway's
+502 or 504 counts as lost too, since the server behind it may have recorded the forecast. Any
+other HTTP error is Hyperodds' answer: the bridge reports it, with the wait Hyperodds asks for in a
+429, and sends nothing again. The record itself pays no prizes.
 
 ### Equity research forecasts
 
@@ -266,8 +278,8 @@ address and the signed forecasts, never the key.
   forecaster. The old record stays public under the old address.
 
 The bridge also refuses a key, in a file or in `HYPERODDS_FORECAST_KEY`, that anyone else could
-sign with: one byte repeated, a number below 2^64, or one of the default accounts 0 to 9 of Hardhat
-and Anvil. A forecast under such an address could be anyone's. The error names the setting or the
+sign with: one byte repeated, a number below 2^64, or one of the 20 default accounts of Hardhat and
+Anvil. A forecast under such an address could be anyone's. The error names the setting or the
 file, never the key.
 
 The key is for forecasts only. Don't send funds to its address, and never give the bridge a key that
@@ -367,10 +379,13 @@ The bridge reads its settings from the environment. In an entry you add by hand,
 forecasts unsigned. Letter case and surrounding spaces don't matter, and empty counts as `on`. Any
 other value, such as `1`, `0`, `yes` or `no`, is a setting the bridge can't use.
 
-A forecast setting the bridge can't use, such as a relative `HYPERODDS_FORECAST_KEY_FILE`, doesn't
-stop it. The bridge names the problem in your client's server log and answers every forecast with
-it until you fix the setting and restart the bridge; the market tools work meanwhile. A
-`HYPERODDS_MCP_URL` it can't use does stop it, since no tool could answer.
+A forecast setting the bridge can't use, such as a relative `HYPERODDS_FORECAST_KEY_FILE` or a
+`HYPERODDS_FORECAST_KEY` that is not a key, doesn't stop it. The bridge names the problem in your
+client's server log when it starts and answers every forecast with it until you fix the setting
+and restart the bridge; the market tools work meanwhile. With signing off, it reads no key, so
+neither key setting is checked. A `HYPERODDS_MCP_URL` it can't use does stop it, since no tool
+could answer. `HYPERODDS_SITE_URL` takes the same URLs as `HYPERODDS_MCP_URL`: https, or plain
+http only on this computer, since its links appear in answers.
 
 ```json
 {

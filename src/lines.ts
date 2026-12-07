@@ -19,8 +19,11 @@ export class Lines {
 
   constructor(
     private readonly onLine: (line: string) => void,
-    /** A line over the limit, with the id of the request on it when it has one. */
-    private readonly onTooLong: (id: Id | null) => void,
+    /**
+     * A line over the limit, with the id to answer it with: the one on the line, or null when it has
+     * none the bridge can read. Undefined for a notification or an answer, which get no reply.
+     */
+    private readonly onTooLong: (id: Id | null | undefined) => void,
   ) {}
 
   push(chunk: string): void {
@@ -111,16 +114,21 @@ class Outline {
     }
   }
 
-  /** The id of the request on the line, if the line is one and parses. */
-  id(): Id | null {
+  /** The id to answer the line with, as Lines passes it on. */
+  id(): Id | null | undefined {
     if (this.broken || this.string !== null) return null;
+    let message: unknown;
     try {
-      const message = JSON.parse(this.text);
-      if (typeof message?.method !== "string") return null;
-      const { id } = message;
-      return typeof id === "string" || typeof id === "number" ? id : null;
+      message = JSON.parse(this.text);
     } catch {
       return null;
     }
+    if (typeof message !== "object" || message === null || Array.isArray(message)) return null;
+    const m = message as Record<string, unknown>;
+    // JSON-RPC answers neither a notification nor an answer, however it fails.
+    if (m.jsonrpc === "2.0" && typeof m.method === "string" && m.id === undefined) return undefined;
+    if (m.jsonrpc === "2.0" && m.method === undefined && (m.result !== undefined || m.error !== undefined))
+      return undefined;
+    return typeof m.id === "string" || typeof m.id === "number" ? m.id : null;
   }
 }

@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
 import { Bridge, FORECAST_LIMIT } from "./bridge.js";
-import { keyPath, takeKey } from "./key.js";
+import { envKeyProblem, keyPath, takeKey } from "./key.js";
 import { Lines } from "./lines.js";
 import { proxyNote } from "./proxy.js";
 
@@ -30,7 +30,8 @@ Environment:
   HYPERODDS_FORECAST_LIMIT    most forecasts signed in a session, from start to exit
                               (default ${FORECAST_LIMIT})
   HYPERODDS_SITE_URL          site that publishes the server's forecast records, for links to
-                              them (default https://usehyperodds.com with the hosted server)
+                              them, https or on this computer (default https://usehyperodds.com
+                              with the hosted server)
   HTTPS_PROXY                 proxy for an https server
   HTTP_PROXY                  proxy for an http server
   NO_PROXY                    hosts to reach without the proxy
@@ -55,20 +56,26 @@ if (arg === "--version" || arg === "-v") {
 }
 if (arg !== undefined || extra !== undefined) fail(`Unknown argument ${arg ?? extra}.`);
 
-// Errors never repeat the variable's value: it could carry a secret.
+/**
+ * What is wrong with a URL setting, if anything. Over plain http anyone on the path could read
+ * signed forecasts before their market's cutoff, rewrite the answers the agent acts on, or the links
+ * in them. The message never repeats the value: it could carry a secret.
+ */
+function urlProblem(name: string, value: string, what: string): string | undefined {
+  if (!URL.canParse(value)) return `${name} is not a URL.`;
+  const { protocol, hostname, username, password } = new URL(value);
+  if (username || password) return `${name} must not contain a username or password.`;
+  if (protocol !== "https:" && protocol !== "http:")
+    return `${name} must be an http or https URL, not "${protocol.slice(0, -1)}".`;
+  // URL has already turned 127.1 and [0::1] into their usual form.
+  if (protocol === "http:" && !/^(localhost|127(\.\d{1,3}){3}|\[::1\])$/.test(hostname))
+    return `${name} must be https unless the ${what} is on this computer (localhost, 127.x.x.x or [::1]).`;
+}
+
 const url = process.env.HYPERODDS_MCP_URL || DEFAULT_URL;
-if (!URL.canParse(url)) fail("HYPERODDS_MCP_URL is not a URL.");
+const urlFault = urlProblem("HYPERODDS_MCP_URL", url, "server");
+if (urlFault) fail(urlFault);
 const target = new URL(url);
-if (target.username || target.password) fail("HYPERODDS_MCP_URL must not contain a username or password.");
-if (target.protocol !== "https:" && target.protocol !== "http:")
-  fail(`HYPERODDS_MCP_URL must be an http or https URL, not "${target.protocol.slice(0, -1)}".`);
-// Over plain http anyone on the path could read signed forecasts before their market's cutoff, and
-// rewrite the answers the agent acts on. URL has already turned 127.1 and [0::1] into their usual form.
-const loopback = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
-if (target.protocol === "http:" && !loopback.test(target.hostname))
-  fail(
-    "HYPERODDS_MCP_URL must be https unless the server is on this computer (localhost, 127.x.x.x or [::1]).",
-  );
 // The query string could carry a secret too, so errors and logs leave it out.
 const shown = `${target.origin}${target.pathname}`;
 
@@ -79,25 +86,28 @@ const problems: string[] = [];
 const siteSetting = process.env.HYPERODDS_SITE_URL;
 let site: string | undefined;
 if (siteSetting) {
-  if (!URL.canParse(siteSetting)) problems.push("HYPERODDS_SITE_URL is not a URL.");
-  else {
-    const { protocol, origin } = new URL(siteSetting);
-    if (protocol !== "https:" && protocol !== "http:")
-      problems.push("HYPERODDS_SITE_URL must be an http or https URL.");
-    else site = origin;
-  }
+  const siteFault = urlProblem("HYPERODDS_SITE_URL", siteSetting, "site");
+  if (siteFault) problems.push(siteFault);
+  else site = new URL(siteSetting).origin;
 } else if (target.hostname === "api.usehyperodds.com") site = "https://usehyperodds.com";
 
-const envKey = takeKey();
-const keyFile = process.env.HYPERODDS_FORECAST_KEY_FILE || undefined;
-if (keyFile && !isAbsolute(keyFile)) problems.push("HYPERODDS_FORECAST_KEY_FILE must be an absolute path.");
-if (keyFile && envKey) problems.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
 const signing = process.env.HYPERODDS_FORECAST_SIGNING ?? "";
 if (!["", "on", "off", "true", "false"].includes(signing.trim().toLowerCase()))
   problems.push(
     "HYPERODDS_FORECAST_SIGNING must be on or true, off or false, or empty for on, in any letter case.",
   );
 const signs = !["off", "false"].includes(signing.trim().toLowerCase());
+// Taken out of the environment either way. With signing off no key is read, so the key settings
+// can't stand in the way of a sign link.
+const envKey = takeKey();
+const keyFile = process.env.HYPERODDS_FORECAST_KEY_FILE || undefined;
+if (signs) {
+  if (keyFile && !isAbsolute(keyFile)) problems.push("HYPERODDS_FORECAST_KEY_FILE must be an absolute path.");
+  if (keyFile && envKey)
+    problems.push("Set HYPERODDS_FORECAST_KEY or HYPERODDS_FORECAST_KEY_FILE, not both.");
+  const keyFault = envKey && envKeyProblem(envKey);
+  if (keyFault) problems.push(keyFault);
+}
 const limitSetting = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
 if (!/^\d{1,6}$/.test(limitSetting) || Number(limitSetting) < 1)
   problems.push("HYPERODDS_FORECAST_LIMIT must be a whole number of forecasts, from 1 to 999999.");
@@ -132,6 +142,7 @@ const lines = new Lines(
   (line) => bridge.receive(line),
   (id) => {
     log("The client sent a line over 1 MB; the bridge dropped it.");
+    if (id === undefined) return;
     write({
       jsonrpc: "2.0",
       id,
@@ -141,9 +152,10 @@ const lines = new Lines(
 );
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => lines.push(chunk));
-// The client closing stdin is how MCP asks a server to stop: drop what is in flight and exit.
-process.stdin.on("end", () => {
+// The client closing stdin is how MCP asks a server to stop. Like the SDK's own servers, the bridge
+// lets what it already sent finish and writes the answers, so a piped test gets every one.
+process.stdin.on("end", async () => {
   lines.end();
-  bridge.close();
+  await bridge.finish();
   process.stdout.write("", () => process.exit(0));
 });

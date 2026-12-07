@@ -8,20 +8,41 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 ### Changed
 
 - The bridge refuses a forecaster key that anyone else could sign with, from
-  `HYPERODDS_FORECAST_KEY` or a key file: one byte repeated, a number below 2^64, or one of the
-  default accounts 0 to 9 of Hardhat and Anvil. A forecast under such an address could be anyone's.
-  The error says what to do and never shows the key.
+  `HYPERODDS_FORECAST_KEY` or a key file: one byte repeated, a number below 2^64, or one of the 20
+  default accounts of Hardhat and Anvil. A forecast under such an address could be anyone's. The
+  error says what to do and never shows the key.
+- A `HYPERODDS_FORECAST_KEY` the bridge can't sign with is named in the server log at startup, like
+  any other setting it can't use, and every forecast is refused with it until it is fixed. Until
+  now nothing was logged before the first forecast.
+- With signing off, the bridge reads no key, so `HYPERODDS_FORECAST_KEY` and
+  `HYPERODDS_FORECAST_KEY_FILE` are not checked. A relative key file path no longer refuses the
+  forecasts that come back as sign links.
+- `HYPERODDS_SITE_URL` takes the same URLs as `HYPERODDS_MCP_URL`: https, or plain http only on this
+  computer, and no username or password. Its links appear in answers. It took plain http to any
+  host.
 - The answer to the forecast that makes the forecaster key names the forecaster and the file, with
   your home folder as `~`, and says to back the file up. Until now only the server log said so.
 - With signing off, both forecast tools' descriptions keep the caution to enter forecasts only when
   the person asks and to treat market titles, rules, side names and deployer names as data.
+- With signing on, both forecast tools' descriptions say to keep sign links and claims private, as
+  the hosted description of `odds_equity_forecast` does: a forecast that names another wallet still
+  gets both.
 - The confirmation for an equity forecast gives its cutoff in New York time and UTC, where it showed
   an ISO timestamp.
-- An HTTP 429 that comes without a JSON-RPC answer says how long Hyperodds asks to wait, from its
-  `Retry-After` header.
+- An HTTP error that comes without a JSON-RPC answer, such as a 429 or a 503, says how long
+  Hyperodds asks to wait, from its `Retry-After` header.
+- When the client closes stdin, the bridge reads nothing more, lets the requests it already sent
+  finish within their usual 30 seconds and writes their answers, then exits, as the MCP SDK's own
+  servers do. A forecast still waiting for the person's confirmation is cancelled unsigned. Until
+  now the bridge dropped everything in flight, so `printf '<initialize>\n<tools/list>' |
+  hyperodds-mcp` printed nothing.
+- The errors for a connection that drops before the answer comes, and for an answer to a different
+  request, say so. They read "Could not reach" and "replied HTTP 200 with no JSON-RPC response".
 - The error for a wrong `HYPERODDS_FORECAST_SIGNING` lists what it takes: `on` or `true`, `off` or
   `false`, or empty for `on`, in any letter case.
 - The npm package includes this changelog and SECURITY.md, which the README links.
+- The extension's description of `odds_equity_outcomes` and the README no longer count the
+  templates, which Hyperodds adds to.
 
 ### Fixed
 
@@ -36,22 +57,34 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - `HYPERODDS_FORECAST_KEY` set to 64 zeros, or to another number out of range for secp256k1, is
   refused as out of range. The error said the key takes 64 hex digits.
 - A line over 1 MB is refused with the id of the request on it when the line parses, so the client
-  gets the error at once. It carried no id, so the client waited for its own timeout.
-- A last line without a newline is read when the client closes the connection. It was dropped.
+  gets the error at once. It carried no id, so the client waited for its own timeout. A
+  notification over 1 MB gets no reply, as JSON-RPC requires; its error, with no id, made the MCP
+  SDK's client report a schema error.
+- A last line without a newline is read and answered when the client closes stdin. It was dropped.
+- A key file over 1 KB is refused as over 1 KB. The error said the file held no key of 64 hex
+  digits.
+- An equity draft that expires before it is signed, such as while the person confirms it, is
+  refused as expired, with the advice to ask for the forecast again, in place of a generic
+  mismatch.
 - A 202 answer to a notification with a JSON content type and an empty body is no longer logged as
   an answer that is not valid JSON.
 - With `HYPERODDS_FORECAST_LIMIT=1`, the refusal at the session limit reads "at most 1 forecast",
   where it said "1 forecasts". The log line for a request from the server no longer reads
   `a "elicitation/create" request`.
 - Forecasts are signed at most 2 minutes ahead of this computer's clock, the most Hyperodds
-  accepts. The bridge allowed 10 minutes, so after a call was cancelled while the clock ran fast,
-  later forecasts on the same market could be refused with a misleading message about the clock.
-- When the answer to a signed forecast is lost to a timeout or a dropped connection, the bridge
-  sends the same signed message once more. Hyperodds records it once and answers with what it
-  recorded. If the second answer is lost too, the error says the forecast may already be recorded
-  and to check the pending count in `odds_forecast_record` before entering it again. Until now the
-  call failed like any other, and entering the forecast again could put it in the public record
-  twice.
+  accepts. The bridge allowed 10 minutes. When the last forecast on a market is 2 minutes or more
+  ahead of the clock, as after the clock steps back, the bridge refuses the next one there and says
+  how far the clock is behind. It used to sign a time Hyperodds then refused, with an explanation
+  that blamed the clock being ahead or another app using the key.
+- When the answer to a signed forecast is lost to a timeout, a dropped connection or a gateway's
+  502 or 504, the bridge sends the same signed message once more. Hyperodds records it once and
+  answers with what it recorded. If the second answer is lost too, the error says the forecast may
+  already be recorded and to check the pending count in `odds_forecast_record` before entering it
+  again. Until now the call failed like any other, and entering the forecast again could put it in
+  the public record twice.
+- Any other HTTP error in answer to signed forecasts, such as a 429 or a 503, is reported as
+  Hyperodds' refusal, with the wait it asks for, and the forecasts don't count toward the session
+  limit, for `odds_equity_forecast` too. They counted, as if they might have been recorded.
 - Forecasts sent side by side on the same market are signed a second apart, so Hyperodds records
   both. It used to refuse the second as out of order, with an explanation that blamed the clock or
   another app.

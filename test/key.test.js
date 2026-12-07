@@ -125,9 +125,11 @@ describe("forecaster key", () => {
       `0x${"5a".repeat(32)}`,
       TEST_KEY,
       `0x${"0".repeat(48)}${"f".repeat(16)}`,
-      // Hardhat's and Anvil's accounts 0 and 9.
+      // Hardhat's and Anvil's accounts 0, 9, 10 and 19.
       "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
       "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6",
+      "0xf214f2b2cd398c806f84e317254e0f0b801d0643303237d97a22a48e01628897",
+      "0xdf57089febbacf7ba0bc227dafbffa9fc08a93fdc68e1e42411a14efcf23656e",
     ];
     const publicly =
       "a publicly known key, such as a test account's, so anyone could forecast under its address";
@@ -197,7 +199,7 @@ describe("forecaster key", () => {
     rmSync(path);
     writeFileSync(path, `${KEY}\n${" ".repeat(2000)}`, { mode: 0o600 });
     assert.throws(() => openKey({ path, log: assert.fail }, false), {
-      message: /does not hold a forecaster key/,
+      message: `${path} is over 1 KB, too large to hold a forecaster key. Move it aside to make a new one on the next forecast.`,
     });
   });
 

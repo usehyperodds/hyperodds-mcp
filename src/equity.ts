@@ -299,7 +299,6 @@ export function equityMessage(
     draft.side !== "Yes" ||
     Date.parse(String(draft.closesAt)) !== closesAt ||
     !Number.isFinite(expiresAt) ||
-    expiresAt <= nowMs ||
     closesAt <= nowMs ||
     !Number.isSafeInteger(draft.signedTime) ||
     Number(draft.signedTime) < nowS - 600 ||
@@ -316,6 +315,11 @@ export function equityMessage(
   )
     throw new Error(
       "Nothing was entered: this version of the bridge doesn't support Hyperodds' current equity research terms. Update @hyperodds/mcp to its latest release in your MCP client's settings, then restart the bridge.",
+    );
+  // A person may take longer to confirm than the draft lasts.
+  if (expiresAt <= nowMs)
+    throw new Error(
+      "Nothing was entered: the equity draft expired before it was signed. Ask for the forecast again.",
     );
   return {
     type: "EquityForecast",

@@ -45,8 +45,9 @@ The same folder checks run before every read and save of `forecast-times.json`, 
 the key that holds the time of the last forecast signed on each market, whichever way the key is
 given. The bridge reads that file only if it is a regular file of at most 1 MB, opened without
 following a link, and saves it under a new name that it then renames into place, so a link there
-is replaced, never written through. A time in it more than 2 minutes ahead of this computer's
-clock counts as 2 minutes ahead, and the bridge never signs a time further ahead than that.
+is replaced, never written through. The bridge never signs a time more than 2 minutes ahead of
+this computer's clock. When the last time on a market is that far ahead or more, it refuses
+forecasts there and says how far the clock is behind.
 
 On Windows, the bridge makes none of these checks, and the key relies on the permissions of
 `%APPDATA%`, which the computer's administrators can read.
@@ -62,11 +63,13 @@ system keeps the environment the bridge started with, which processes running as
 and administrators, can read (on Linux, `/proc/<pid>/environ`). The extension passes its
 **Forecaster key** setting this way. With both variables set, the bridge still starts and the market
 tools work, but it refuses every forecast with "Set HYPERODDS_FORECAST_KEY or
-HYPERODDS_FORECAST_KEY_FILE, not both." until one is unset and the bridge restarted.
+HYPERODDS_FORECAST_KEY_FILE, not both." until one is unset and the bridge restarted. It checks the
+key in `HYPERODDS_FORECAST_KEY` at startup as well, and names what is wrong with it in the log.
+With signing off, it reads neither variable's key.
 
 Whichever way the key is given, the bridge refuses one that is out of range for secp256k1, or that
-anyone else could sign with: one byte repeated, a number below 2^64, or one of the default accounts
-0 to 9 of Hardhat and Anvil. Its errors name the variable or the file, never the key. A key the
+anyone else could sign with: one byte repeated, a number below 2^64, or one of the 20 default
+accounts of Hardhat and Anvil. Its errors name the variable or the file, never the key. A key the
 bridge makes is random and gets none of these checks.
 
 ## Dependency advisories

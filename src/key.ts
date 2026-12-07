@@ -78,6 +78,7 @@ const MADE = {
   fileOwner: "Move it aside, and the next forecast makes a key of your own.",
   hardLink: "Replace it with a copy of its own, or move it aside to make a new key on the next forecast.",
   notKey: "Move it aside to make a new one on the next forecast.",
+  tooLarge: "Move it aside to make a new one on the next forecast.",
   outOfRange: "Move it aside to make a new one on the next forecast.",
   known: "Move it aside to make a new one on the next forecast.",
 };
@@ -91,6 +92,7 @@ const NAMED: typeof MADE = {
   fileOwner: "Use a key file of your own.",
   hardLink: "Replace it with a copy of its own.",
   notKey: "A key file holds 64 hex digits, with or without 0x.",
+  tooLarge: "A key file holds 64 hex digits, with or without 0x.",
   outOfRange: "Read as a number, a key is above zero and below the order of the secp256k1 curve.",
   known: "Put a key of your own in it.",
 };
@@ -178,8 +180,8 @@ function checkFile(path: string, fd: number, fix: Fixes): void {
 }
 
 /**
- * Hardhat's and Anvil's default accounts 0 to 9, from the mnemonic "test test test test test test
- * test test test test test junk", as `cast wallet address --mnemonic-index` derives them.
+ * Hardhat's and Anvil's 20 default accounts, 0 to 19, from the mnemonic "test test test test test
+ * test test test test test test junk", as `cast wallet address --mnemonic-index` derives them.
  */
 const DEV_ACCOUNTS: ReadonlySet<string> = new Set([
   "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
@@ -192,6 +194,16 @@ const DEV_ACCOUNTS: ReadonlySet<string> = new Set([
   "0x14dc79964da2c08b23698b3d3cc7ca32193d9955",
   "0x23618e81e3f5cdf7f54c3d65f7fbc0abf5b21e8f",
   "0xa0ee7a142d267c1f36714e4a8f75612f20a79720",
+  "0xbcd4042de499d14e55001ccbb24a551f3b954096",
+  "0x71be63f3384f5fb98995898a86b02fb2426c5788",
+  "0xfabb0ac9d68b0b445fb7357272ff202c5651694a",
+  "0x1cbd3b2770909d4e10f157cabc84c7264073c9ec",
+  "0xdf3e18d64bc6a983f673ab319ccae4f1a57c7097",
+  "0xcd3b766ccdd6ae721141f452c550ca635964ce71",
+  "0x2546bcd3c84621e976d8185a91a922ae77ecec30",
+  "0xbda5747bfd65f08deb54cb465eb87d40e51b197e",
+  "0xdd2fd4581271e230360230f9337d5c0430bf44c0",
+  "0x8626f6940e2eb28930efb4cef49b2d1f2c9c1199",
 ]);
 
 type Unusable = "notKey" | "outOfRange" | "known";
@@ -218,8 +230,9 @@ const ENV_KEY: Record<Unusable, string> = {
 };
 
 /** The same for a key file, after its path. */
-const FILE_KEY: Record<Unusable, string> = {
+const FILE_KEY: Record<Unusable | "tooLarge", string> = {
   notKey: "does not hold a forecaster key.",
+  tooLarge: "is over 1 KB, too large to hold a forecaster key.",
   outOfRange: "holds a number out of range for a private key, so the bridge won't sign with it.",
   known:
     "holds a publicly known key, such as a test account's, so anyone could forecast under its address, and the bridge won't sign with it.",
@@ -235,6 +248,12 @@ export function signer(key: Uint8Array): Signer {
       return `0x${bytesToHex(sig.subarray(1))}${(27 + sig[0]!).toString(16)}`;
     },
   };
+}
+
+/** What is wrong with the key in HYPERODDS_FORECAST_KEY, if anything, checked at startup. */
+export function envKeyProblem(env: string): string | undefined {
+  const key = parse(env);
+  return typeof key === "string" ? ENV_KEY[key] : undefined;
 }
 
 function read(path: string, fix: Fixes = MADE): Signer | null {
@@ -254,7 +273,7 @@ function read(path: string, fix: Fixes = MADE): Signer | null {
     checkFile(path, fd, fix);
     checkFolder(dirname(path), fix);
     // A key file is 67 bytes; don't read a large file whole to find that out.
-    const key = fstatSync(fd).size <= 1024 ? parse(readFileSync(fd, "utf8")) : "notKey";
+    const key = fstatSync(fd).size <= 1024 ? parse(readFileSync(fd, "utf8")) : "tooLarge";
     if (typeof key === "string") throw new Error(`${path} ${FILE_KEY[key]} ${fix[key]}`);
     return key;
   } finally {

@@ -84,6 +84,7 @@ function harness(options = {}) {
       else if (request.params.arguments?.signed)
         answer = options.submit?.(request) ?? result({ status: "recorded", id: 1 });
       else answer = options.draft?.(request) ?? result(equityDraft(request.params.arguments));
+      if (answer instanceof Response) return answer;
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: answer }), {
         headers: { "content-type": "application/json" },
       });
@@ -195,11 +196,18 @@ test("draft validation refuses changed terms, domain, signer, cutoff, time and n
     { nonce: "01" },
     { signedTime: NOW / 1000 + 121 },
     { signedTime: NOW / 1000 - 601 },
-    { expiresAt: new Date(NOW).toISOString() },
+    { expiresAt: "never" },
     { closesAt: new Date(TERMS.contract.settleAt).toISOString() },
   ];
   for (const change of changes)
     assert.throws(() => equityMessage({ ...equityDraft(), ...change }, ENTRY, address, NOW), /did not match/);
+  assert.throws(
+    () => equityMessage({ ...equityDraft(), expiresAt: new Date(NOW).toISOString() }, ENTRY, address, NOW),
+    {
+      message:
+        "Nothing was entered: the equity draft expired before it was signed. Ask for the forecast again.",
+    },
+  );
   const draft = equityDraft();
   draft.contract.contract.strike++;
   assert.throws(() => equityMessage(draft, ENTRY, address, NOW), /did not match/);
@@ -377,7 +385,7 @@ test("the local tool description replaces hosted draft instructions with its sig
   const tool = {
     name: "odds_equity_forecast",
     description:
-      "Forecast one equity research contract. Give contractId and probabilityBps for a sign link. Entries close one hour before cutoff.",
+      "Forecast one equity research contract. Give contractId and probabilityBps for a sign link. Entries close one hour before cutoff. Keep sign links and claims private.",
   };
   const h = harness({ toolList: { tools: [tool] } });
   await h.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -386,6 +394,8 @@ test("the local tool description replaces hosted draft instructions with its sig
   assert.match(description, /Enter forecasts only when the person asks/);
   assert.match(description, /one hour before cutoff/);
   assert.doesNotMatch(description, /probabilityBps for a sign link/);
+  // A forecaster that names another wallet still gets a sign link and a claim.
+  assert.equal(description.match(/Keep sign links and claims private\./g)?.length, 1);
 });
 
 test("equity confirmation decline never signs or submits", async () => {
@@ -428,5 +438,36 @@ test("a draft that expires during confirmation is not signed", async () => {
   h.bridge.receive(JSON.stringify({ jsonrpc: "2.0", id: question.id, result: { action: "accept" } }));
   await h.bridge.idle();
   assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 0);
-  assert.equal(h.out.at(-1).result.isError, true);
+  assert.deepEqual(h.out.at(-1).result, {
+    content: [
+      {
+        type: "text",
+        text: "Nothing was entered: the equity draft expired before it was signed. Ask for the forecast again.",
+      },
+    ],
+    isError: true,
+  });
+});
+
+test("an HTTP refusal of the signed forecast is sent once and releases the session slot", async () => {
+  let refuse = true;
+  const h = harness({
+    forecastLimit: 1,
+    submit: () =>
+      refuse
+        ? new Response("slow down", {
+            status: 429,
+            headers: { "content-type": "text/plain", "retry-after": "17" },
+          })
+        : result({ status: "recorded", id: 1 }),
+  });
+  await h.send(call(ENTRY));
+  assert.equal(h.sent.filter((m) => m.params.arguments?.signed).length, 1);
+  assert.deepEqual(h.out[0].result, {
+    content: [{ type: "text", text: "test replied HTTP 429, too many requests. Try again in 17 seconds." }],
+    isError: true,
+  });
+  refuse = false;
+  await h.send(call(ENTRY, 2));
+  assert.equal(h.out[1].result.structuredContent.status, "recorded");
 });

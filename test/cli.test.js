@@ -151,18 +151,31 @@ describe("hyperodds-mcp", () => {
     assert.match(answers[0].result.ua, new RegExp(`^hyperodds-mcp/${version} node/`));
   });
 
-  test("a request still out when the client closes stdin is dropped, and the process exits", async () => {
-    const hang = createServer(() => {});
-    await new Promise((r) => hang.listen(0, "127.0.0.1", r));
-    const started = Date.now();
-    const r = await run(`${JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/list" })}\n`, {
-      HYPERODDS_MCP_URL: `http://127.0.0.1:${hang.address().port}/mcp`,
+  test("answers the requests still out when the client closes stdin, then exits", async (t) => {
+    // Slow enough that stdin has closed before any answer comes.
+    const slow = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (d) => {
+        raw += d;
+      });
+      req.on("end", () => {
+        const { id } = JSON.parse(raw);
+        setTimeout(() => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id, result: {} }));
+        }, 200);
+      });
     });
-    hang.closeAllConnections();
-    hang.close();
+    await new Promise((r) => slow.listen(0, "127.0.0.1", r));
+    t.after(() => slow.close());
+    // As `printf '<initialize>\n<tools/list>' | hyperodds-mcp` sends them, the last without a newline.
+    const r = await run(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })}\n${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}`,
+      { HYPERODDS_MCP_URL: `http://127.0.0.1:${slow.address().port}/mcp` },
+    );
     assert.equal(r.code, 0);
-    assert.deepEqual(r.lines, []);
-    assert.ok(Date.now() - started < 5_000);
+    assert.deepEqual(r.lines.map((l) => JSON.parse(l).id).sort(), [1, 2]);
+    assert.equal(r.stderr, "");
   });
 
   test("a line separator inside a string stays part of the message", async () => {
@@ -191,7 +204,7 @@ describe("hyperodds-mcp", () => {
     const answered = new Promise((done) =>
       proc.stdout.on("data", (d) => {
         stdout += d;
-        if (stdout.split("\n").filter(Boolean).length === 9) done();
+        if (stdout.split("\n").filter(Boolean).length === 8) done();
       }),
     );
     const q = "x".repeat(1_000_000);
@@ -203,7 +216,8 @@ describe("hyperodds-mcp", () => {
     proc.stdin.write(
       `${JSON.stringify({ method: "tools/call", params: { q }, jsonrpc: "2.0", id: "sdk-7" })}\n`,
     );
-    // Not JSON, a notification, a string with a bad escape, and one left open: no id to answer.
+    // Not JSON, a string with a bad escape, and one left open have no id to answer; a notification
+    // gets no reply at all.
     proc.stdin.write(`${"y".repeat(1_100_000)}\n`);
     proc.stdin.write(
       `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { q } })}\n`,
@@ -225,10 +239,10 @@ describe("hyperodds-mcp", () => {
       id,
       error: { code: -32600, message: "Invalid request: a message is over 1 MB, the most the bridge takes." },
     });
-    assert.deepEqual(lines.slice(0, 7), [1, 1, "sdk-7", null, null, null, null].map(refusal));
+    assert.deepEqual(lines.slice(0, 6), [1, 1, "sdk-7", null, null, null].map(refusal));
     assert.deepEqual(
       lines
-        .slice(7)
+        .slice(6)
         .map((l) => l.id)
         .sort(),
       [2, 3],
@@ -369,12 +383,18 @@ describe("hyperodds-mcp", () => {
         await line({ HYPERODDS_SITE_URL: "http://localhost:3291/ignored/path" }),
         /Its public record is http:\/\/localhost:3291\/forecasts\/0x[0-9a-f]{40}, where/,
       );
-      for (const bad of ["not a url", "ftp://example.com"]) {
+      for (const bad of ["not a url", "ftp://example.com", "https://user:s3cret@example.com"]) {
         const r = await run("", { HYPERODDS_SITE_URL: bad });
         assert.equal(r.code, 0, bad);
         assert.match(r.stderr, /^hyperodds-mcp: HYPERODDS_SITE_URL /, bad);
-        assert.ok(!r.stderr.includes(bad), bad);
+        assert.ok(!r.stderr.includes(bad) && !r.stderr.includes("s3cret"), bad);
       }
+      // Its links go in answers, so plain http is for a site on this computer only, as for the server.
+      const plain = await run("", { HYPERODDS_SITE_URL: "http://usehyperodds.example" });
+      assert.equal(
+        plain.stderr,
+        "hyperodds-mcp: HYPERODDS_SITE_URL must be https unless the site is on this computer (localhost, 127.x.x.x or [::1]). The bridge refuses forecasts until that is fixed; the market tools work as usual.\n",
+      );
     });
 
     test("are signed with the key in HYPERODDS_FORECAST_KEY_FILE, which must be an absolute path", async (t) => {
@@ -420,6 +440,32 @@ describe("hyperodds-mcp", () => {
       assert.ok(!both.stderr.includes(KEY.slice(2)));
     });
 
+    test("name a HYPERODDS_FORECAST_KEY they can't be signed with once, at startup, and are refused", async (t) => {
+      const server = standIn();
+      const { url, close } = await serve(server);
+      t.after(close);
+      const r = await session(
+        {
+          HYPERODDS_MCP_URL: url,
+          XDG_CONFIG_HOME: mkdtempSync(join(config, "zero-")),
+          HYPERODDS_FORECAST_KEY: `0x${"0".repeat(64)}`,
+        },
+        [forecast(1, { forecasts }), forecast(2, { forecasts })],
+        2,
+      );
+      const range =
+        "HYPERODDS_FORECAST_KEY is out of range for a private key: read as a number, a key is above zero and below the order of the secp256k1 curve.";
+      assert.equal(
+        r.stderr,
+        `hyperodds-mcp: ${range} The bridge refuses forecasts until that is fixed; the market tools work as usual.\n`,
+      );
+      for (const id of [1, 2]) {
+        assert.equal(r.answers[id].result.isError, true);
+        assert.ok(r.answers[id].result.content[0].text.includes(range));
+      }
+      assert.equal(server.recorded.length, 0);
+    });
+
     test("stop at HYPERODDS_FORECAST_LIMIT in a session", async (t) => {
       const server = standIn();
       const { url, close } = await serve(server);
@@ -443,16 +489,25 @@ describe("hyperodds-mcp", () => {
       const { url, close } = await serve(server);
       t.after(close);
       const home = mkdtempSync(join(config, "off-"));
-      const r = await session(
-        { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: home, HYPERODDS_FORECAST_SIGNING: "off" },
-        [forecast(1, { forecasts })],
-        1,
-      );
-      assert.equal(r.answers[1].result.structuredContent.status, "draft");
-      assert.equal(r.answers[1].result.structuredContent.forecaster, null);
+      // No key is read, so no key setting stands in the way of a sign link.
+      for (const keys of [
+        {},
+        { HYPERODDS_FORECAST_KEY_FILE: "mine.key" },
+        { HYPERODDS_FORECAST_KEY: "not a key" },
+        { HYPERODDS_FORECAST_KEY_FILE: "mine.key", HYPERODDS_FORECAST_KEY: KEY },
+      ]) {
+        const r = await session(
+          { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: home, HYPERODDS_FORECAST_SIGNING: "off", ...keys },
+          [forecast(1, { forecasts })],
+          1,
+        );
+        const name = JSON.stringify(keys);
+        assert.equal(r.answers[1].result.structuredContent.status, "draft", name);
+        assert.equal(r.answers[1].result.structuredContent.forecaster, null, name);
+        assert.equal(r.stderr, "", name);
+      }
       assert.equal(existsSync(join(home, "hyperodds")), false);
       assert.equal(server.recorded.length, 0);
-      assert.equal(r.stderr, "");
     });
   });
 

@@ -3,6 +3,8 @@
  * beside the key. Hyperodds counts the forecast signed latest and refuses one signed no later than
  * the last it accepted on that outcome (out_of_order), so a revision within the same second, one
  * sent beside another, or one after the clock steps back, is signed a second past the last instead.
+ * Hyperodds also refuses a time more than AHEAD_S past its clock (stale_time), so when the last is
+ * that far ahead, nothing later can be signed until the clock catches up.
  */
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -21,6 +23,15 @@ const MAX_BYTES = 1_000_000;
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+export const count = (n: number, thing: string) => `${n} ${thing}${n === 1 ? "" : "s"}`;
+
+/** Whole seconds in words, in minutes or hours once there are a couple of them. */
+export function duration(seconds: number): string {
+  if (seconds < 120) return count(seconds, "second");
+  if (seconds < 7200) return count(Math.round(seconds / 60), "minute");
+  return count(Math.round(seconds / 3600), "hour");
+}
+
 export class SignedTimes {
   /**
    * The latest time handed out on each forecaster's outcome to calls still out, and how many are
@@ -34,18 +45,26 @@ export class SignedTimes {
   ) {}
 
   /**
-   * Now, or a second past the latest time sent or still out on any of these outcomes, but never more
-   * than AHEAD_S past now. Throws, with the fix, when the folder fails the key folder's checks. The
-   * time is out until record or free settles it.
+   * Now, or a second past the latest time sent or still out on any of these outcomes. Throws, with
+   * the fix, when that is more than AHEAD_S past now or the folder fails the key folder's checks.
+   * The time is out until record or free settles it.
    */
   next(forecaster: string, outcomes: number[], nowMs: number): number {
     prepareFolder(dirname(this.file));
     const nowS = Math.floor(nowMs / 1000);
-    const mine = this.read(nowS)[forecaster] ?? {};
-    const later = outcomes.map(
-      (o) => Math.max(mine[o] ?? -1, this.out.get(`${forecaster} ${o}`)?.time ?? -1) + 1,
-    );
-    const time = Math.min(nowS + AHEAD_S, Math.max(nowS, ...later));
+    const mine = this.read()[forecaster] ?? {};
+    const last = outcomes.map((o) => Math.max(mine[o] ?? -1, this.out.get(`${forecaster} ${o}`)?.time ?? -1));
+    const latest = Math.max(-1, ...last);
+    // Signed at the cap instead, a revision would tie or trail the last, and Hyperodds would refuse it
+    // as if another app had forecast later.
+    if (latest >= nowS + AHEAD_S) {
+      const late = outcomes.filter((_, i) => last[i]! >= nowS + AHEAD_S);
+      const which = late.length === 1 ? `outcome ${late[0]}` : `outcomes ${late.join(", ")}`;
+      throw new Error(
+        `Nothing was entered: this computer's clock is ${duration(latest - nowS)} behind the time of the last forecast signed here on ${which}. A new one must be signed later than that, and no more than 2 minutes ahead of the clock. Wait, or correct the clock, then enter ${outcomes.length === 1 ? "the forecast" : "the forecasts"} again.`,
+      );
+    }
+    const time = Math.max(nowS, latest + 1);
     for (const o of outcomes) {
       const key = `${forecaster} ${o}`;
       const out = this.out.get(key) ?? { time, calls: 0 };
@@ -70,7 +89,7 @@ export class SignedTimes {
   record(forecaster: string, outcomes: number[], time: number, nowMs: number): void {
     this.free(forecaster, outcomes);
     const nowS = Math.floor(nowMs / 1000);
-    const sent = this.read(nowS);
+    const sent = this.read();
     const mine = sent[forecaster] ?? {};
     for (const o of outcomes) mine[o] = Math.max(mine[o] ?? 0, time);
     sent[forecaster] = mine;
@@ -94,8 +113,8 @@ export class SignedTimes {
     }
   }
 
-  /** The times in the file, none later than AHEAD_S past now. */
-  private read(nowS: number): Sent {
+  /** The times in the file; none when it is missing or the bridge won't read it. */
+  private read(): Sent {
     let text: string;
     try {
       const fd = openSync(this.file, READ);
@@ -136,7 +155,7 @@ export class SignedTimes {
       if (!isPlain(times)) continue;
       const kept: Record<string, number> = {};
       for (const [o, t] of Object.entries(times))
-        if (typeof t === "number" && Number.isSafeInteger(t)) kept[o] = Math.min(t, nowS + AHEAD_S);
+        if (typeof t === "number" && Number.isSafeInteger(t)) kept[o] = t;
       sent[who] = kept;
     }
     return sent;

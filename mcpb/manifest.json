@@ -152,7 +152,7 @@
     },
     {
       "name": "odds_equity_outcomes",
-      "description": "Read ten curated Lighter equity research templates, proposed settlement rules, fair probabilities and volatility sensitivity bands. These research contracts can enter the separate equity forecast record; they are not listed markets."
+      "description": "Read curated Lighter equity research templates, proposed settlement rules, fair probabilities and volatility sensitivity bands. These research contracts can enter the separate equity forecast record; they are not listed markets."
     },
     {
       "name": "odds_equity_hedge",

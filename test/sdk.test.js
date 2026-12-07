@@ -113,7 +113,7 @@ describe("the official MCP SDK client", () => {
     const keyError = await badKey("odds_forecast", { forecasts: two });
     assert.equal(keyError.isError, true);
     assert.equal(keyError.structuredContent, undefined);
-    assert.match(keyError.content[0].text, /^HYPERODDS_FORECAST_KEY is not a private key/);
+    assert.match(keyError.content[0].text, /HYPERODDS_FORECAST_KEY is not a private key/);
 
     const fresh = await connect(t, standIn());
     const empty = await fresh("odds_forecast_record", {});
@@ -142,6 +142,31 @@ describe("the official MCP SDK client", () => {
       "Nothing was entered: the person did not confirm these 2 forecasts.",
     );
     assert.equal(server.recorded.length, 2);
+  });
+
+  test("gets no reply to a notification over 1 MB, which it would reject", async (t) => {
+    const { url, close } = await serve(standIn());
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cli],
+      env: { HYPERODDS_MCP_URL: url, XDG_CONFIG_HOME: join(work, String(++homes)) },
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "hyperodds-sdk-test", version: "1.0.0" });
+    const errors = [];
+    client.onerror = (error) => errors.push(error);
+    t.after(async () => {
+      await client.close();
+      close();
+    });
+    await client.connect(transport);
+    await client.notification({
+      method: "notifications/cancelled",
+      params: { requestId: 1, reason: "x".repeat(1_100_000) },
+    });
+    // Answered after the notification's line, so any reply to it has arrived by then.
+    assert.ok((await client.listTools()).tools.length > 0);
+    assert.deepEqual(errors, []);
   });
 
   test("throws on a refusal without its status, the shape refusals had before", async (t) => {
