@@ -111,6 +111,10 @@
       "description": "Sets HIP-4 markets beside the Polymarket market graded SAME on the same question, priced for the same outcome: the lowest offer on each venue, what buying 100, 1,000 or 10,000 shares costs on each now after every fee, the difference, and links to both markets."
     },
     {
+      "name": "odds_combo_legs",
+      "description": "Lists the HIP-4 outcomes Totalis can take as combo legs now: Totalis' chance for each side beside the fair line and the book, plus its entry and profit fees. Quotes and signing happen in the Hyperodds console."
+    },
+    {
       "name": "odds_deployers",
       "description": "Gives each party that lists HIP-4 markets: live markets, 24-hour volume, HYPE stake, who settles and recent settle times; with a code, one deployer in full."
     },
