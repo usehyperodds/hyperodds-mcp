@@ -111,7 +111,7 @@ The [Totalis combo kit](https://github.com/usehyperodds/hyperodds-mcp/tree/main/
 builds combos with these tools: the day's ideas, the legs Totalis can take now, and a checked
 `/combo` link with each leg's chance, fair line and the Hyperodds estimate. Its combo command opens a
 combo through Totalis' TypeScript SDK only with `--submit`, a wallet key from your environment and
-your typed `yes`, within the stake, count and payout limits in its config.
+your typed `yes`, within the limits in its config.
 
 ## Tools
 

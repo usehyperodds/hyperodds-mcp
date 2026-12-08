@@ -118,10 +118,8 @@ function link(args) {
     takeableUrl: open.length
       ? `https://usehyperodds.com/combo/${open.map((l) => `${l.outcome}${l.side ? "n" : "y"}`).join(".")}`
       : null,
-    estimate: {
-      label: "Hyperodds estimate, every leg winning",
-      value: open.length ? Number(open.reduce((p, l) => p * l.fair, 1).toFixed(6)) : null,
-    },
+    estimate: open.length ? Number(open.reduce((p, l) => p * l.fair, 1).toFixed(6)) : null,
+    estimateLabel: "Hyperodds estimate, every leg winning",
     firstEvent: null,
     fees: FEES,
     legs: out,
@@ -685,7 +683,7 @@ describe("the dry run", () => {
     );
     assert.match(stdout, /^Combo 1480n\.1502y, read 2026-12-08T10:00:00\.000Z/);
     assert.match(stdout, /Leg 1 {5}1480 side 1 "No" of .*; Totalis 0\.760, fair line 0\.750/);
-    assert.match(stdout, /Stake {5}1\.50 USDC, 1\.48 after the entry fee/);
+    assert.match(stdout, /Stake {5}1\.50 USDC, 1\.4775 after the entry fee/);
     assert.match(
       stdout,
       /Floor {5}takes only a quote paying at least 4\.50 USDC after fees if every leg wins \(3x the stake\)/,
