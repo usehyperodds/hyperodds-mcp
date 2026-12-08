@@ -260,10 +260,6 @@ export const comboCode = (legs: readonly Leg[]) =>
     .map((leg) => `${leg.outcome}${leg.side ? "n" : "y"}`)
     .join(".");
 
-/**
- * The limits for this run: the config's, made stricter by any flag. A flag that would loosen a limit
- * is refused, never clamped, so a typo can't widen what the kit may spend.
- */
 const CENTS = /^\d+(\.\d{1,2})?$/;
 
 /** Each flag: the limit it sets, how its value reads, and whether a higher value is the stricter one. */
