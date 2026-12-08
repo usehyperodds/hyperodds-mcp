@@ -523,11 +523,7 @@ export function renderResearch(r: Research, limits: Limits): string {
     out.push(`Legs Totalis can take now: ${r.legsOpen}. List them with npm run research -- legs`, "");
   if (r.checked) {
     out.push(`Checked now: combo ${r.checked.code}, read ${r.checked.asOf}`, ...legLines(r.checked));
-    out.push(
-      estimateFor(r.checked),
-      `  Link      ${r.checked.url}`,
-      "",
-    );
+    out.push(estimateFor(r.checked), `  Link      ${r.checked.url}`, "");
   }
   if (!r.proposal) {
     out.push("No combo proposed.", ...r.reasons.map((reason) => `  ${reason}`));
