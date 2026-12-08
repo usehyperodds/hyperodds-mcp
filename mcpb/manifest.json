@@ -115,6 +115,14 @@
       "description": "Lists the HIP-4 outcomes Totalis can take as combo legs now: Totalis' chance for each side beside the fair line and the book, plus its entry and profit fees. Quotes and signing happen in the Hyperodds console."
     },
     {
+      "name": "odds_combo_ideas",
+      "description": "Gives the day's combo ideas from the Hyperodds Combos page: 2 to 4 legs each from different events Totalis can take now, each leg with Totalis' chance and the fair line, each idea with the Hyperodds estimate and its /combo link."
+    },
+    {
+      "name": "odds_combo_link",
+      "description": "Turns 1 to 5 legs you name into a checked /combo link that opens in the Hyperodds console, with each leg's state, Totalis' chance and the fair line, the Hyperodds estimate and why Totalis can't take a leg now."
+    },
+    {
       "name": "odds_deployers",
       "description": "Gives each party that lists HIP-4 markets: live markets, 24-hour volume, HYPE stake, who settles and recent settle times; with a code, one deployer in full."
     },
