@@ -1,0 +1,9 @@
+{
+  "limits": {
+    "stakePerCombo": 2,
+    "combosPerDay": 3,
+    "stakePerDay": 5,
+    "minPayoutMultiple": 2,
+    "quoteTimeoutSeconds": 20
+  }
+}
