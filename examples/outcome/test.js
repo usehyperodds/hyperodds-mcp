@@ -8,7 +8,7 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { privateKeyToAccount } from "viem/accounts";
-import { loadConfig, OUTCOME_BUILDER, parseConfig, readMarket, sdkVenue, submit } from "./kit.ts";
+import { loadConfig, OUTCOME_BUILDER, parseConfig, propose, readMarket, sdkVenue, submit } from "./kit.ts";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "hyperodds-outcome-kit-test-"));
@@ -101,7 +101,8 @@ function answer(name, args) {
       asOf,
       total: 3,
       count: 3,
-      markets: [53891, 1488, 42].map((outcome) => {
+      // A search answers in match order, not by edge.
+      markets: (args.q ? [1488, 42, 53891] : [53891, 1488, 42]).map((outcome) => {
         const m = markets[outcome];
         const best = m.edge.buy0 > m.edge.buy1 ? 0 : 1;
         return {
@@ -151,6 +152,7 @@ function answer(name, args) {
 
 const calls = [];
 let missing = false;
+let limited = false;
 let mcp;
 let url;
 
@@ -164,6 +166,14 @@ before(async () => {
       if (req.method !== "POST") return res.writeHead(405).end();
       const request = JSON.parse(raw);
       if (request.id === undefined) return res.writeHead(202).end();
+      if (limited && request.method === "tools/call")
+        return res.writeHead(429, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: request.id,
+            error: { code: -32028, message: "Too many requests. Try again in a minute." },
+          }),
+        );
       let result;
       if (request.method === "initialize")
         result = {
@@ -181,8 +191,13 @@ before(async () => {
       else {
         const { name, arguments: args } = request.params;
         calls.push({ name, args });
-        const data = answer(name, args);
-        result = { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+        const id = name === "fetch" ? args.id : args.outcome;
+        if (name !== "odds_markets" && !markets[id])
+          result = { isError: true, content: [{ type: "text", text: `No market with outcome id ${id}.` }] };
+        else {
+          const data = answer(name, args);
+          result = { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+        }
       }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
@@ -292,11 +307,111 @@ test("--json carries the exact order the SDK would receive", async () => {
   });
 });
 
-test("research abstains when the line rests on one quote or the edge is small", async () => {
+test("research abstains when the line rests on one source or the edge is small", async () => {
   const { stdout } = await run("research.ts", ["1488"]);
   assert.match(
     stdout,
-    /No order proposed\.\n {2}The fair line rests on one quote\.\n {2}The best edge after fees is \+0\.98/,
+    /No order proposed\.\n {2}The fair line rests on one source\.\n {2}The best edge after fees is \+0\.98/,
+  );
+});
+
+test("a search lists its markets by edge and the JSON names the deployer-written fields", async () => {
+  const { stdout } = await run("research.ts", ["HYPE"]);
+  assert.ok(stdout.indexOf("  53891 ") < stdout.indexOf("  1488 "), "the larger edge comes first");
+  const report = JSON.parse((await run("research.ts", ["53891", "--json"])).stdout);
+  assert.ok(report.untrusted.fields.includes("market.title"));
+  assert.equal(report.market.title, markets[53891].title);
+});
+
+test("a server it cannot reach or that limits requests gets a sentence, not a stack trace", async () => {
+  const closed = createServer();
+  await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const away = `http://127.0.0.1:${closed.address().port}/mcp`;
+  await new Promise((resolve) => closed.close(resolve));
+  for (const script of ["smoke.ts", "research.ts"]) {
+    const error = await refused(
+      run(script, [], { HYPERODDS_MCP_URL: away }),
+      new RegExp(
+        `^Could not reach the Hyperodds MCP server at ${away} \\(ECONNREFUSED\\)\\. Check your connection, or HYPERODDS_MCP_URL if you set it\\.\\n$`,
+      ),
+    );
+    assert.doesNotMatch(error.stderr, /\n {4}at /);
+  }
+  limited = true;
+  try {
+    await refused(
+      run("research.ts", ["53891"]),
+      /^The Hyperodds MCP server is limiting requests\. Wait a minute and run it again\.\n$/,
+    );
+  } finally {
+    limited = false;
+  }
+});
+
+test("a mistyped option or unquoted search says what to type instead", async () => {
+  await refused(
+    run("research.ts", ["--jsno"]),
+    /\nUnknown option --jsno\. The options are --json and --help\.\n$/,
+  );
+  await refused(
+    run("research.ts", ["HYPE", "touches"]),
+    /\nPut words to search for in one pair of quotes, such as "HYPE touches"\.\n$/,
+  );
+  await refused(
+    run("order.ts", ["53891", "1", "7", "0.6", "--sumbit"]),
+    /\nUnknown option --sumbit\. The options are --submit and --help\.\n$/,
+  );
+  await refused(run("order.ts", []), /\nIt takes four values, not 0\.\n$/);
+  assert.match((await run("research.ts", ["--help"])).stdout, /^Usage: npm run research/);
+  assert.match((await run("order.ts", ["-h"])).stdout, /^Usage: npm run order/);
+  await refused(
+    run("smoke.ts", [], { HYPERODDS_MCP_URL: "notaurl" }),
+    /^HYPERODDS_MCP_URL is not a URL: notaurl\. Leave it unset to use Hyperodds' own server\.\n$/,
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("a fill-and-kill check below the best offer notes that it would not fill", async () => {
+  const { stdout } = await run("order.ts", ["53891", "1", "7", "0.6"]);
+  assert.ok(
+    stdout.includes(
+      "  Note        the best offer is 0.65365, so a fill-and-kill order at this price would not fill",
+    ),
+  );
+});
+
+test("an unknown market is refused with the server's own words", async () => {
+  const error = await refused(run("research.ts", ["99999999"]), /^No market with outcome id 99999999\.\n$/);
+  assert.doesNotMatch(error.stderr, /\[\{|"type"/);
+});
+
+test("a post-only proposal joins the best bid, because taking the offer would be refused", async () => {
+  const file = join(work, "post-only.json");
+  writeFileSync(file, JSON.stringify({ ...shipped(), timeInForce: "ALO" }));
+  const { stdout } = await run("research.ts", ["53891"], { OUTCOME_KIT_CONFIG: file });
+  assert.ok(stdout.includes('  Order       buy 7 shares of side 1 "No" at 0.65133 or less, post only'));
+  assert.ok(stdout.includes("npm run order -- 53891 1 7 0.65133"));
+  const market = await readMarket(async (name, args) => answer(name, args), 53891);
+  assert.deepEqual(
+    propose(
+      { ...market, book: { bid: 0.34635, ask: null } },
+      parseConfig({ ...shipped(), timeInForce: "ALO" }),
+    ),
+    {
+      proposal: null,
+      reasons: ["Nothing is bid on side 1, so a post-only order has no price to join."],
+    },
+  );
+  assert.deepEqual(
+    propose({ ...market, book: { bid: 0.35, ask: 0.35 } }, parseConfig({ ...shipped(), timeInForce: "ALO" }))
+      .reasons,
+    ["Side 1's best bid, 0.65, is not below its best offer, 0.65, so a post-only order has nowhere to rest."],
+  );
+  const taking = await run("order.ts", ["53891", "1", "7", "0.65365"], { OUTCOME_KIT_CONFIG: file });
+  assert.ok(
+    taking.stdout.includes(
+      "  Note        a post-only order at this price would take the best offer, 0.65365, and Hyperliquid would refuse it",
+    ),
   );
 });
 
@@ -362,8 +477,22 @@ test("size and price limits stop an order before any request", async () => {
     run("order.ts", ["53891", "1", "9", "0.65365"]),
     /costs up to 5\.88 USDC, more than limits\.maxOrderUsd/,
   );
-  await refused(run("order.ts", ["53891", "1", "1", "0.65365"]), /below the smallest order there, 3 shares/);
-  await refused(run("order.ts", ["53891", "2", "7", "0.65"]), /Usage: npm run order/);
+  await refused(
+    run("order.ts", ["53891", "1", "1", "0.65365"]),
+    /1 share at 0\.65365 is below the smallest order there, 3 shares/,
+  );
+  await refused(run("order.ts", ["53891", "1", "7"]), /\nIt takes four values, not 3: 53891 1 7\n$/);
+  await refused(run("order.ts", ["53891", "1", "7", "0.123456"]), /\nThe price .* at most 5 decimals/);
+  await refused(run("order.ts", ["53891", "2", "7", "0.65"]), /Usage: npm run order.*\nThe side is 0 or 1\./);
+  await refused(
+    run("order.ts", ["x", "1", "7", "0.65"]),
+    /\nThe outcome id is a whole number, such as 53891\./,
+  );
+  await refused(
+    run("order.ts", ["53891", "1", "4.5", "0.65"]),
+    /\nThe share count is a whole number, such as 7\./,
+  );
+  await refused(run("order.ts", ["53891", "1", "7", "65"]), /\nThe price is a decimal between 0 and 1/);
   assert.equal(calls.length, 0);
 });
 
@@ -380,6 +509,43 @@ test("the config must name a builder", async () => {
     /whole number from 0 to 1000/,
   );
   assert.throws(() => parseConfig({ ...shipped(), maxShares: 5 }), /unknown settings: maxShares/);
+  assert.throws(
+    () => parseConfig({ ...shipped(), builder: { address: "0x1234", fee: 0 } }),
+    /builder\.address is not an address: 0x and 40 hex digits/,
+  );
+  await refused(
+    run("research.ts", [], { OUTCOME_KIT_CONFIG: join(work, "nowhere.json") }),
+    /^There is no config file at .*nowhere\.json\. OUTCOME_KIT_CONFIG names it/,
+  );
+});
+
+test("sub-builder shares are checked as the SDK checks them, before anyone types yes", () => {
+  const withSubs = (subBuilders) =>
+    parseConfig({ ...shipped(), builder: { ...shipped().builder, subBuilders } });
+  const other = "0x2222222222222222222222222222222222222222";
+  assert.throws(
+    () =>
+      withSubs([
+        { address: PARTNER, sharePercent: 80 },
+        { address: other, sharePercent: 40 },
+      ]),
+    /The sub-builders' shares come to 120% of the builder fee, more than 100%\./,
+  );
+  assert.throws(() => withSubs([{ address: PARTNER, sharePercent: 12.3456 }]), /0\.001% units/);
+  assert.throws(() => withSubs([{ address: PARTNER, share: 0 }]), /0\.001% units/);
+  assert.throws(
+    () => withSubs([{ address: "0xzz", share: 5 }]),
+    /A sub-builder address is not an address: 0x and 40 hex digits\./,
+  );
+  assert.throws(
+    () => withSubs([{ address: PARTNER, share: 5, sharePercent: 5 }]),
+    /exactly one of share or sharePercent/,
+  );
+  const ok = withSubs([
+    { address: PARTNER, share: 50000 },
+    { address: other, sharePercent: 25 },
+  ]);
+  assert.equal(ok.builder.subBuilders.length, 2);
 });
 
 describe("submit with a mocked SDK adapter", () => {
@@ -558,6 +724,36 @@ describe("submit with a mocked SDK adapter", () => {
       /approval failed: Insufficient balance\. No order/,
     );
     assert.ok(!fake.log.some(([name]) => name === "placeOrder"));
+  });
+
+  test("a post-only order that would take an offer is refused, and one below it is sent", async () => {
+    const config = parseConfig({ ...shipped(), timeInForce: "ALO" });
+    const fake = venue();
+    await assert.rejects(
+      submit(options(fake, { config })),
+      /A post-only order at 0\.65365 would take the best offer on "No", 0\.65, and Hyperliquid refuses that\. Use a price below 0\.65\. Nothing was signed\./,
+    );
+    assert.ok(!fake.log.some(([name]) => name === "placeOrder"));
+    const resting = venue();
+    const printed = [];
+    await submit(
+      options(resting, {
+        config,
+        order: { ...order, price: "0.64" },
+        print: (text) => printed.push(text),
+      }),
+    );
+    assert.equal(resting.log.at(-1)[1].timeInForce, "ALO");
+    assert.ok(printed[0].includes('best offer 0.65 for "No"; 0 shares at 0.64 or less'));
+    const moved = venue({
+      book: async () => ({ marketId: "53891", bids: [], asks: [{ price: "0.66", size: "9" }], timestamp: 0 }),
+    });
+    const ticket = [];
+    await submit(options(moved, { config, print: (text) => ticket.push(text) }));
+    assert.ok(
+      !ticket[0].includes("post-only order at this price"),
+      "the ticket follows the live book, not the snapshot",
+    );
   });
 
   test("a fill-and-kill order with nothing offered at its price is refused", async () => {

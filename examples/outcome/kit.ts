@@ -134,6 +134,10 @@ export function loadConfig(
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      throw new Error(
+        `There is no config file at ${String(path)}. OUTCOME_KIT_CONFIG names it; leave it unset to use the kit's outcome.config.json.`,
+      );
     throw new Error(`Could not read the kit's config at ${String(path)}: ${(error as Error).message}`);
   }
   return parseConfig(raw);
@@ -143,34 +147,51 @@ export function parseConfig(raw: unknown): Config {
   const config = object(raw, "The config", ["builder", "limits", "minEdgePts", "timeInForce"]);
   const builder = object(config.builder ?? {}, "builder", ["address", "fee", "subBuilders"]);
   const limits = object(config.limits ?? {}, "limits", ["maxShares", "maxOrderUsd", "maxPrice"]);
-  if (typeof builder.address !== "string" || !ADDRESS.test(builder.address))
+  if (builder.address === undefined)
     throw new Error(
       `builder.address is required: the Hyperliquid address every order carries as its builder. Outcome's builder code is ${OUTCOME_BUILDER}; orders that carry it count toward Outcome's liquidity rewards.`,
     );
+  if (typeof builder.address !== "string" || !ADDRESS.test(builder.address))
+    throw new Error(`builder.address is not an address: 0x and 40 hex digits, such as ${OUTCOME_BUILDER}.`);
   const fee = builder.fee ?? 0;
   if (typeof fee !== "number" || !Number.isInteger(fee) || fee < 0 || fee > 1000)
     throw new Error("builder.fee is in tenths of a basis point: a whole number from 0 to 1000.");
   const subBuilders = builder.subBuilders ?? [];
   if (!Array.isArray(subBuilders) || subBuilders.length > 5)
     throw new Error("builder.subBuilders is a list of at most 5 entries.");
+  // The SDK checks shares only when it signs, after the person has typed yes, so check them here.
+  let total = 0;
   for (const entry of subBuilders) {
     const sub = object(entry, "Each sub-builder", ["address", "share", "sharePercent"]);
+    if (typeof sub.address !== "string" || !ADDRESS.test(sub.address))
+      throw new Error("A sub-builder address is not an address: 0x and 40 hex digits.");
+    if ("share" in sub === "sharePercent" in sub)
+      throw new Error(`Sub-builder ${sub.address} needs exactly one of share or sharePercent.`);
+    const units = "share" in sub ? sub.share : Number(sub.sharePercent) * 1000;
+    // sharePercent * 1000 carries float error: 12.345 * 1000 is 12344.999999999998.
     if (
-      typeof sub.address !== "string" ||
-      !ADDRESS.test(sub.address) ||
-      "share" in sub === "sharePercent" in sub
+      typeof units !== "number" ||
+      !Number.isFinite(units) ||
+      Math.abs(units - Math.round(units)) > 1e-9 ||
+      units < 1
     )
-      throw new Error("Each sub-builder needs an address and exactly one of share or sharePercent.");
+      throw new Error(
+        `Sub-builder ${sub.address}: share is a whole number of 0.001% units (50000 is 50%); sharePercent is a percent with at most 3 decimals (25 is 25%).`,
+      );
+    total += Math.round(units);
   }
+  if (total > 100_000)
+    throw new Error(`The sub-builders' shares come to ${total / 1000}% of the builder fee, more than 100%.`);
   const { maxShares, maxOrderUsd, maxPrice } = limits;
   if (typeof maxShares !== "number" || !Number.isInteger(maxShares) || maxShares < 1)
     throw new Error("limits.maxShares is a whole number of at least 1.");
   if (typeof maxOrderUsd !== "number" || maxOrderUsd < 1)
-    throw new Error("limits.maxOrderUsd is at least 1, the smallest order Hyperliquid takes.");
+    throw new Error("limits.maxOrderUsd is a number of at least 1, the smallest order Hyperliquid takes.");
   if (typeof maxPrice !== "number" || maxPrice <= 0 || maxPrice >= 1)
     throw new Error("limits.maxPrice is a price between 0 and 1.");
   const minEdgePts = config.minEdgePts ?? 1;
-  if (typeof minEdgePts !== "number" || minEdgePts < 0) throw new Error("minEdgePts is 0 or more.");
+  if (typeof minEdgePts !== "number" || minEdgePts < 0)
+    throw new Error("minEdgePts is a number of 0 or more.");
   const timeInForce = config.timeInForce ?? "FAK";
   if (typeof timeInForce !== "string" || !Object.hasOwn(TIF, timeInForce))
     throw new Error("timeInForce is FAK, GTC or ALO.");
@@ -232,7 +253,10 @@ export async function research(call: Call, config: Config, target?: string): Pro
     limit: 20,
     ...(target ? { q: target } : {}),
   })) as { asOf: string; markets: Row[] };
-  const rows = list.markets.filter((row) => row.deployer === "out");
+  // A search comes back in match order; the report and the ranking go by edge.
+  const rows = list.markets
+    .filter((row) => row.deployer === "out")
+    .sort((a, b) => (edgeOf(a) === edgeOf(b) ? 0 : edgeOf(b) - edgeOf(a)));
   const scanned = rows
     .slice(0, 5)
     .map(({ outcome, title, deployer, status, fairConfidence, singleSource, edgePts, edgeSide }) => ({
@@ -266,7 +290,7 @@ export async function research(call: Call, config: Config, target?: string): Pro
     proposal: null,
     reasons: [
       rows.length
-        ? `None of the ${rows.length} Outcome markets read has a fair line that Hyperodds ranks (confidence of at least 0.5, more than one source) with an edge of at least ${config.minEdgePts} points after fees.`
+        ? `None of the ${count(rows.length, "Outcome market")} read has a fair line that Hyperodds ranks (confidence of at least 0.5, more than one source) with an edge of at least ${count(config.minEdgePts, "point")} after fees.`
         : "No Outcome market matched.",
     ],
   };
@@ -278,7 +302,7 @@ export function propose(market: Market, config: Config): { proposal: Proposal | 
   if (!fair) reasons.push(`There is no fair line: ${market.noLine ?? "no reason given"}`);
   else {
     if (fair.confidence < 0.5) reasons.push(`The fair line's confidence, ${fair.confidence}, is below 0.5.`);
-    if (fair.singleSource) reasons.push("The fair line rests on one quote.");
+    if (fair.singleSource) reasons.push("The fair line rests on one source.");
     if (fair.ageS > MAX_FAIR_AGE_S) reasons.push(`The fair line is ${fair.ageS} seconds old.`);
   }
   const best = ([0, 1] as const)
@@ -292,9 +316,22 @@ export function propose(market: Market, config: Config): { proposal: Proposal | 
     );
   if (reasons.length || !best) return { proposal: null, reasons };
 
-  const ask = best.side === 0 ? market.book.ask : market.book.bid === null ? null : 1 - market.book.bid;
-  if (ask === null) return { proposal: null, reasons: [`Nothing is offered on side ${best.side}.`] };
-  const price = formatOutcomePrice(ask);
+  const offer = offerFor(market.book, best.side);
+  if (offer === null) return { proposal: null, reasons: [`Nothing is offered on side ${best.side}.`] };
+  // Hyperliquid refuses a post-only order that would take an offer, so one joins the best bid.
+  const price = config.timeInForce === "ALO" ? bidFor(market.book, best.side) : offer;
+  if (price === null)
+    return {
+      proposal: null,
+      reasons: [`Nothing is bid on side ${best.side}, so a post-only order has no price to join.`],
+    };
+  if (config.timeInForce === "ALO" && Number(price) >= Number(offer))
+    return {
+      proposal: null,
+      reasons: [
+        `Side ${best.side}'s best bid, ${price}, is not below its best offer, ${offer}, so a post-only order has nowhere to rest.`,
+      ],
+    };
   const shares = Math.floor(Math.min(config.limits.maxShares, config.limits.maxOrderUsd / Number(price)));
   const order = { outcome: market.outcome, side: best.side, shares, price };
   const problems = orderProblems(order, config);
@@ -316,13 +353,25 @@ export function marketProblems(market: Market): string[] {
   return reasons;
 }
 
+export const ORDER_USAGE = "Usage: npm run order -- <outcome> <side:0|1> <shares> <price> [--submit]";
+
 export function parseOrder(values: string[]): Order {
   const [outcome = "", side = "", shares = "", price = ""] = values;
-  const usage = "Usage: npm run order -- <outcome> <side:0|1> <shares> <price> [--submit]";
-  if (values.length !== 4 || !/^\d+$/.test(outcome) || !/^[01]$/.test(side) || !/^\d+$/.test(shares))
-    throw new Error(usage);
-  if (!/^0?\.\d+$/.test(price))
-    throw new Error(`${usage}\nThe price is a decimal between 0 and 1, such as 0.42.`);
+  const checks: [boolean, string][] = [
+    [
+      values.length === 4,
+      `It takes four values, not ${values.length}${values.length ? `: ${values.join(" ")}` : "."}`,
+    ],
+    [/^\d+$/.test(outcome), "The outcome id is a whole number, such as 53891."],
+    [/^[01]$/.test(side), "The side is 0 or 1."],
+    [/^\d+$/.test(shares), "The share count is a whole number, such as 7."],
+    [
+      /^0?\.\d{1,5}$/.test(price),
+      "The price is a decimal between 0 and 1 with at most 5 decimals, such as 0.42.",
+    ],
+  ];
+  const problem = checks.find(([ok]) => !ok)?.[1];
+  if (problem) throw new Error(`${ORDER_USAGE}\n${problem}`);
   return {
     outcome: Number(outcome),
     side: side === "0" ? 0 : 1,
@@ -338,7 +387,7 @@ export function orderProblems(order: Order, config: Config): string[] {
   const problems: string[] = [];
   if (price > maxPrice) problems.push(`The price ${order.price} is above limits.maxPrice, ${maxPrice}.`);
   if (order.shares > maxShares)
-    problems.push(`${order.shares} shares is more than limits.maxShares, ${maxShares}.`);
+    problems.push(`${count(order.shares, "share")} is more than limits.maxShares, ${maxShares}.`);
   if (cost(order) > maxOrderUsd)
     problems.push(
       `The order costs up to ${usd(cost(order))} USDC, more than limits.maxOrderUsd, ${maxOrderUsd}.`,
@@ -346,7 +395,7 @@ export function orderProblems(order: Order, config: Config): string[] {
   const least = getMinShares(price);
   if (order.shares < least)
     problems.push(
-      `${order.shares} shares at ${order.price} is below the smallest order there, ${least} shares.`,
+      `${count(order.shares, "share")} at ${order.price} is below the smallest order there, ${count(least, "share")}.`,
     );
   return problems;
 }
@@ -373,6 +422,13 @@ const signed = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}`;
 const quote = (text: string) => JSON.stringify(text);
 const feeRate = (fee: number) => `${fee / 1000}%`;
 const edgeFor = (edge: Edge | null, side: 0 | 1) => (side === 0 ? edge?.buy0 : edge?.buy1) ?? null;
+/** Side 1's book is side 0's turned over: its best offer is 1 minus side 0's bid, and its bid 1 minus the ask. */
+const forSide = (price: number | null, side: 0 | 1) =>
+  price === null ? null : formatOutcomePrice(side === 0 ? price : 1 - price);
+const offerFor = (book: Book, side: 0 | 1) => forSide(side === 0 ? book.ask : book.bid, side);
+const bidFor = (book: Book, side: 0 | 1) => forSide(side === 0 ? book.bid : book.ask, side);
+const edgeOf = (row: Row) => row.edgePts ?? Number.NEGATIVE_INFINITY;
+export const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 
 export function describe(market: Market, order: Order, config: Config): string[] {
   const label = quote(market.sides[order.side]);
@@ -382,17 +438,32 @@ export function describe(market: Market, order: Order, config: Config): string[]
   const builder = `${address}${address.toLowerCase() === OUTCOME_BUILDER ? " (Outcome's builder code)" : ""}`;
   const lines = [
     `  Market      ${market.outcome} ${quote(market.title)} on Outcome, ${market.url}`,
-    `  Order       buy ${order.shares} shares of side ${order.side} ${label} at ${order.price} or less, ${TIF[config.timeInForce]}`,
+    `  Order       buy ${count(order.shares, "share")} of side ${order.side} ${label} at ${order.price} or less, ${TIF[config.timeInForce]}`,
     `  Cost        up to ${usd(cost(order))} USDC, the most this order can lose. Each share pays 1 USDC if ${label} wins, less the settlement fee`,
     `  Settles     ${market.settles ?? "at a time not given"}, on ${market.source ? quote(market.source) : "a source the rules do not name"}`,
     fair === null
       ? "  Fair line   none"
       : `  Fair line   ${fair.toFixed(6)} for ${label}; edge after fees on a $100 order ${edge === null ? "unknown" : `${signed(edge)} points`}`,
-    `  Builder     ${builder}, fee ${fee} (${feeRate(fee)}), ${subBuilders.length ? `sub-builders ${subBuilders.map((sub) => sub.address).join(", ")}` : "no sub-builders"}`,
+    `  Builder     ${builder}, fee ${fee} (${feeRate(fee)}), ${subBuilders.length ? `sub-builders ${subBuilders.map((sub) => `${sub.address} ${sub.share === undefined ? sub.sharePercent : sub.share / 1000}%`).join(", ")} of the fee` : "no sub-builders"}`,
   ];
   if (fair !== null && Number(order.price) > fair)
     lines.push(`  Note        your price is above Hyperodds' fair line for ${label}`);
   return lines;
+}
+
+/** For the unsigned check only: --submit reads the live book instead of Hyperodds' snapshot. */
+export function bookNotes(market: Market, order: Order, config: Config): string[] {
+  const offer = offerFor(market.book, order.side);
+  const takes = offer !== null && Number(order.price) >= Number(offer);
+  if (config.timeInForce === "ALO" && takes)
+    return [
+      `  Note        a post-only order at this price would take the best offer, ${offer}, and Hyperliquid would refuse it`,
+    ];
+  if (config.timeInForce === "FAK" && !takes)
+    return [
+      `  Note        ${offer === null ? "nothing is offered" : `the best offer is ${offer}`}, so a fill-and-kill order at this price would not fill`,
+    ];
+  return [];
 }
 
 export function render(report: Report, config: Config): string {
@@ -428,7 +499,7 @@ export function render(report: Report, config: Config): string {
         (input) =>
           `  Input       ${input.venue} ${quote(input.label)} ${input.p}, weight ${input.weight}, ${input.ageS} s old`,
       ),
-      `  Book        side 0 bid ${book.bid ?? "none"}, ask ${book.ask ?? "none"}; side 1 ask ${book.bid === null ? "none" : formatOutcomePrice(1 - book.bid)}`,
+      `  Book        side 0 bid ${book.bid ?? "none"}, ask ${book.ask ?? "none"}; side 1 ask ${offerFor(book, 1) ?? "none"}`,
       edge
         ? `  Edge        after every fee on a $${edge.refUsd} order: buy side 0 ${edge.buy0 === null ? "n/a" : signed(edge.buy0)}, buy side 1 ${edge.buy1 === null ? "n/a" : signed(edge.buy1)} points`
         : "  Edge        none",
@@ -563,13 +634,17 @@ export async function submit(options: {
     throw new Error(
       `Nothing is offered on ${label} at ${order.price} or less${best ? `; the best offer is ${best}` : ""}. A fill-and-kill order would not fill. Nothing was signed.`,
     );
+  if (config.timeInForce === "ALO" && offered > 0)
+    throw new Error(
+      `A post-only order at ${order.price} would take the best offer on ${label}, ${best}, and Hyperliquid refuses that. Use a price below ${best}. Nothing was signed.`,
+    );
 
   print(
     [
       "Order to sign",
       ...describe(market, order, config),
       `  Account     ${trader}, signed with its ${kind} ${account.address}`,
-      `  Book now    best offer ${best ?? "none"} for ${label}; ${offered} shares at ${order.price} or less`,
+      `  Book now    best offer ${best ?? "none"} for ${label}; ${count(offered, "share")} at ${order.price} or less`,
       ...(approve
         ? [
             `  First       approves builder ${builder} for a maximum fee of ${feeRate(fee)}, signed with the account key`,

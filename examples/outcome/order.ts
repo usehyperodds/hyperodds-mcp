@@ -1,8 +1,11 @@
 import { createInterface } from "node:readline";
 import {
+  bookNotes,
+  count,
   describe,
   loadConfig,
   marketProblems,
+  ORDER_USAGE,
   orderParams,
   orderProblems,
   parseOrder,
@@ -28,6 +31,13 @@ function confirm(): Promise<boolean> {
 }
 
 try {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(ORDER_USAGE);
+    process.exit(0);
+  }
+  const option = args.find((arg) => arg.startsWith("--") && arg !== "--submit");
+  if (option)
+    throw new Error(`${ORDER_USAGE}\nUnknown option ${option}. The options are --submit and --help.`);
   const order = parseOrder(args.filter((arg) => arg !== "--submit"));
   const config = loadConfig();
   const limits = orderProblems(order, config);
@@ -45,6 +55,7 @@ try {
       [
         "Order, not signed",
         ...describe(market, order, config),
+        ...bookNotes(market, order, config),
         `  SDK call    placeOrder(${JSON.stringify(orderParams(order, config))})`,
         "",
         "Nothing was signed. To place it, run the same command with --submit. It checks the live book and your approvals, shows the order again and waits for you to type yes.",
@@ -60,7 +71,7 @@ try {
         );
       if (result)
         console.log(
-          `Order sent: ${result.status ?? "accepted"}${result.orderId ? `, order ${result.orderId}` : ""}${result.shares ? `, ${result.shares} shares filled` : ""}. Check it on outcome.xyz or in the Hyperliquid app.`,
+          `Order sent: ${result.status ?? "accepted"}${result.orderId ? `, order ${result.orderId}` : ""}${result.shares ? `, ${count(Number(result.shares), "share")} filled` : ""}. Check it on outcome.xyz or in the Hyperliquid app.`,
         );
     } finally {
       venue.close();

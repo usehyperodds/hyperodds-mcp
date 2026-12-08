@@ -3,6 +3,37 @@
 Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The Outcome agent kit's `research` and `order` commands take `--help` or `-h`.
+
+### Fixed
+
+- The kit's post-only (`ALO`) proposals join the best bid instead of the best offer, since
+  Hyperliquid refuses a post-only order that would take an offer. Without `--submit`,
+  `npm run order` warns about such a price, and about a fill-and-kill price below the best offer,
+  which would not fill. With `--submit`, a post-only order that would take the offer stops before
+  signing.
+- Errors are plain sentences. An unknown market gives the server's message rather than the tool's
+  raw output, and a server that is down or limiting requests, or a `HYPERODDS_MCP_URL` that is not a URL,
+  gets a one-line message instead of a stack trace or raw JSON. A bad order argument, a misspelled option or an unquoted search says
+  what to type instead. Counts of one read "1 share" and "1 point".
+- `npm run order` refuses a price with more than 5 decimals instead of rounding it, which could
+  set the limit above the price typed.
+- The kit checks sub-builder shares when it reads the config, as the SDK does when it signs: whole
+  0.001% units, more than 0 each and at most 100% in all. The order summary shows each
+  sub-builder's share.
+- A search lists its markets by edge, as its heading says. `--json` lists under `untrusted` the
+  fields that hold text from deployers or other venues, as the Hyperodds tools do.
+- The kit's README gives the smallest order as 1 USDC counted at the cheaper side's price, and
+  says when that needs a higher `limits.maxOrderUsd`.
+
+### Security
+
+- The kit pins viem 2.58.10, which updates `ws` to 8.23.1 for a memory exhaustion advisory.
+
 ## [0.3.1] - 2026-12-07
 
 ### Changed

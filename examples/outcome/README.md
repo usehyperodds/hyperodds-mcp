@@ -61,19 +61,22 @@ Check it against the live market: npm run order -- 53891 1 7 0.64582
 How the proposal is made:
 1. `odds_markets` lists up to 20 markets with deployer `out`, largest edge after fees first.
 2. A market qualifies under the rule Hyperodds' edge rankings use: a fair line with a confidence of
-   at least 0.5 that rests on more than one quote. Its edge must reach `minEdgePts`, and the market
-   must be open to trading.
+   at least 0.5 that rests on more than one source. An options surface is built from many option
+   prices, so it counts as more than one. Its edge must reach `minEdgePts`, and the market must be
+   open to trading.
 3. `odds_fair` and `fetch` read the market again: the fair line and its inputs, the book, the edge
    for buying each side, and the rules, where the settlement source is named.
-4. The kit proposes buying the side with the larger edge at its best offer. Size is the smaller of
-   `limits.maxShares` and what `limits.maxOrderUsd` buys. It proposes nothing above
-   `limits.maxPrice`, below the smallest order Hyperliquid takes, or from a fair line older than
-   five minutes, and it says why.
+4. The kit proposes buying the side with the larger edge at its best offer. With `timeInForce`
+   `ALO` it joins that side's best bid instead, because Hyperliquid refuses a post-only order that
+   would take an offer. Size is the smaller of `limits.maxShares` and what `limits.maxOrderUsd`
+   buys. It proposes nothing above `limits.maxPrice`, below the smallest order Hyperliquid takes,
+   or from a fair line older than five minutes, and it says why.
 
-Edges are Hyperodds' figures for a $100 order after every fee, including the fee Hyperliquid takes
-at settlement. A different size can fill at other prices. A fair line is an estimate. `--json`
-prints the same report with `proposal.params`, the exact object the order command passes to the
-SDK's `placeOrder`.
+Edges are Hyperodds' figures for buying $100 now, after every fee, including the fee Hyperliquid
+takes at settlement. The order command shows the market's figure, not one for the price you type.
+A different size can fill at other prices. A fair line is an estimate. `--json` prints the same
+report with `proposal.params`, the exact object the order command passes to the SDK's `placeOrder`.
+To pipe it, run `npm run -s research -- --json` so npm's own header stays out of the output.
 
 ## Place an order
 
@@ -103,7 +106,9 @@ signatures. Keep keys out of prompts and committed files.
 
 Outcome orders spend the account's USDC spot balance on Hyperliquid. On a standard account,
 deposits land in perps, so move USDC to spot first, on outcome.xyz or in the Hyperliquid app. The
-smallest order is worth 1 USDC. See Outcome's [agent quickstart](https://docs.outcome.xyz/ai/quickstart.md).
+smallest order is worth 1 USDC counted at the cheaper side's price: 3 shares at 0.65, 20 shares at
+0.95. Above about 0.83 that costs more than the default `limits.maxOrderUsd` of 5 (7 shares at
+0.85 cost 5.95 USDC), so raise it to trade there, and `limits.maxPrice` to trade above 0.9. See Outcome's [agent quickstart](https://docs.outcome.xyz/ai/quickstart.md).
 Outcome is not available in every country; its [terms](https://outcome.xyz/terms) list where.
 Using the SDK or an agent does not change that.
 
@@ -126,7 +131,7 @@ The command works in this order and stops at the first problem, before anything 
    `getBuilderFeeApprovalTypedData` and `submitBuilderFeeApproval`, as its
    [builder fee approval](https://docs.outcome.xyz/sdk/reference/auth-adapter.md) section describes.
 6. It reads the live book for that side. A fill-and-kill order with nothing offered at your price
-   stops here.
+   stops here, and so does a post-only order priced at or above the best offer, which would take it.
 7. It prints the order to sign: market, side, shares, price, the most it can lose, settlement
    source, fair line, builder and sub-builders, account, the signing key's address and the book.
 8. It waits for you to type `yes` in a terminal. Any other answer signs nothing. Without a
@@ -142,16 +147,16 @@ outcome.xyz or in the Hyperliquid app, and close positions there too.
 [`outcome.config.json`](outcome.config.json) holds the builder and the limits. `OUTCOME_KIT_CONFIG`
 selects another file, and `HYPERODDS_MCP_URL` another MCP server.
 
-| Setting               | Default                                      | Meaning                                                                                         |
-| --------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `builder.address`     | `0xab5dbc057628bc18523c4cdfc0e1e2ebdbecb704` | Required. The builder every order carries; the default is Outcome's builder code                |
-| `builder.fee`         | `0`                                          | Builder fee in tenths of a basis point, 0 to 1000 (1%). Outcome's builder fee is 0 today        |
-| `builder.subBuilders` | `[]`                                         | Up to 5 entries of `address` with `share` or `sharePercent`, passed to the SDK to split the fee |
-| `limits.maxShares`    | `100`                                        | The most shares one order may buy                                                               |
-| `limits.maxOrderUsd`  | `5`                                          | The most one order may cost, in USDC                                                            |
-| `limits.maxPrice`     | `0.9`                                        | The highest limit price                                                                         |
-| `minEdgePts`          | `1`                                          | The smallest edge after fees, in points, that research proposes                                 |
-| `timeInForce`         | `FAK`                                        | `FAK` fills what it can at once and cancels the rest; `GTC` rests; `ALO` rests and never takes  |
+| Setting               | Default                                      | Meaning                                                                                                                                                 |
+| --------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `builder.address`     | `0xab5dbc057628bc18523c4cdfc0e1e2ebdbecb704` | Required. The builder every order carries; the default is Outcome's builder code                                                                        |
+| `builder.fee`         | `0`                                          | Builder fee in tenths of a basis point, 0 to 1000 (1%). Outcome's builder fee is 0 today                                                                |
+| `builder.subBuilders` | `[]`                                         | Up to 5 entries that split the builder fee: an `address` with `share` in 0.001% units (50000 is 50%) or `sharePercent` (25 is 25%), at most 100% in all |
+| `limits.maxShares`    | `100`                                        | The most shares one order may buy                                                                                                                       |
+| `limits.maxOrderUsd`  | `5`                                          | The most one order may cost, in USDC                                                                                                                    |
+| `limits.maxPrice`     | `0.9`                                        | The highest limit price                                                                                                                                 |
+| `minEdgePts`          | `1`                                          | The smallest edge after fees, in points, that research proposes                                                                                         |
+| `timeInForce`         | `FAK`                                        | `FAK` fills what it can at once and cancels the rest; `GTC` rests; `ALO` rests and never takes                                                          |
 
 Hyperliquid takes no builder fee on spot buys, and this kit only buys, so `builder.fee` matters
 only if you build on the kit to sell.
