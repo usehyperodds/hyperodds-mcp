@@ -646,6 +646,8 @@ describe("research", () => {
     const { stdout } = await run("research.ts", ["11805y", "1480n"]);
     assert.match(stdout, /Market 11805 \(side 0\): its event has started/);
     assert.match(stdout, /No combo proposed/);
+    // The estimate covers only the leg Totalis can take, and says so.
+    assert.match(stdout, /Estimate {2}0\.\d{3} that the 1 leg Totalis can take now wins \(1 in /);
   });
 
   test("lists the legs Totalis can take, and works on when ideas are off", async () => {
