@@ -7,6 +7,11 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ### Added
 
+- The Totalis combo kit in `examples/totalis`: research with `odds_combo_ideas`, `odds_combo_legs`
+  and `odds_combo_link`, a combo check that sends nothing to Totalis, and `--submit`, which opens one
+  combo through Totalis' SDK within the limits in its config after you type `yes` in a terminal.
+- The README and the Claude Desktop extension list `odds_combo_ideas` and `odds_combo_link`. The
+  bridge forwards both unchanged; clients that keep a tool list need a refresh to see them.
 - The Outcome agent kit's `research` and `order` commands take `--help` or `-h`.
 
 ### Fixed
