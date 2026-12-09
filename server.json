@@ -3,7 +3,7 @@
   "name": "com.usehyperodds/mcp",
   "title": "Hyperodds",
   "description": "Hyperliquid HIP-4 data, Lighter equity research and signed forecasts in a public record.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "repository": {
     "url": "https://github.com/usehyperodds/hyperodds-mcp",
     "source": "github"

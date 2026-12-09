@@ -5,6 +5,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-09
+
 ### Added
 
 - The Totalis combo kit in `examples/totalis`: research with `odds_combo_ideas`, `odds_combo_legs`
@@ -440,6 +442,7 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - When `HYPERODDS_MCP_URL` points elsewhere, errors name that URL.
 - Closing stdin, the protocol's way to stop a server, drops what is in flight and exits.
 
+[0.3.2]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.2
 [0.3.1]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.1
 [0.3.0]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.0
 [0.2.10]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.2.10
