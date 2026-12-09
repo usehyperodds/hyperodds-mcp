@@ -45,7 +45,7 @@ jobs:
             gh api "repos/$GH_REPO/contents/$file?ref=$RELEASE_TAG" --jq .content | base64 --decode > "$file"
           done
           python3 - <<'PY'
-          import json, os, urllib.parse, urllib.request
+          import json, os, time, urllib.error, urllib.parse, urllib.request
 
           def read(path):
               with open(path) as file:
@@ -61,8 +61,16 @@ jobs:
           assert server["name"] == "com.usehyperodds/mcp"
           assert server["remotes"] == [{"type": "streamable-http", "url": "https://api.usehyperodds.com/mcp"}]
           url = "https://registry.npmjs.org/@hyperodds%2Fmcp/" + urllib.parse.quote(package["version"], safe="")
-          with urllib.request.urlopen(url, timeout=30) as response:
-              published = json.load(response)
+          # npm answers 404 for a minute or two after publishing while the version propagates.
+          for attempt in range(12):
+              try:
+                  with urllib.request.urlopen(url, timeout=30) as response:
+                      published = json.load(response)
+                  break
+              except urllib.error.HTTPError as error:
+                  if error.code != 404 or attempt == 11:
+                      raise
+                  time.sleep(15)
           assert published["name"] == package["name"] and published["version"] == package["version"], "npm release missing"
           PY
 
