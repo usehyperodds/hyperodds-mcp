@@ -6,6 +6,7 @@
   <a href="https://github.com/usehyperodds/hyperodds-mcp/blob/main/LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-176646"></a>
   <a href="https://usehyperodds.com"><img alt="Website" src="https://img.shields.io/badge/web-usehyperodds.com-070b0c"></a>
   <a href="https://x.com/UseHyperodds"><img alt="X" src="https://img.shields.io/badge/@UseHyperodds-000000?logo=x&logoColor=white"></a>
+  <a href="https://glama.ai/mcp/servers/usehyperodds/hyperodds-mcp"><img alt="Hyperodds MCP on Glama" src="https://glama.ai/mcp/servers/usehyperodds/hyperodds-mcp/badges/score.svg" height="20"></a>
   <a href="https://heyresearch.xyz/project/hyperodds?utm_source=badge&utm_medium=readme"><img alt="Hyperodds on HEY Research Lab" src="https://heyresearch.xyz/api/badge/hyperodds?style=pill" height="20"></a>
 </p>
 
@@ -88,6 +89,10 @@ If an existing ChatGPT connection is missing equity tools, open its plugin setti
 **Refresh tools**, then start a new conversation. The saved catalog should include
 `odds_equity_outcomes`, `odds_equity_record` and `odds_lighter_snapshot`. Updating the npm package
 or MCP Registry entry does not refresh ChatGPT's saved catalog.
+
+To look before you install, open the server's
+[Glama listing](https://glama.ai/mcp/servers/usehyperodds/hyperodds-mcp): it shows every tool with
+its schema, and its inspector calls the server from your browser.
 
 ## What to ask
 
