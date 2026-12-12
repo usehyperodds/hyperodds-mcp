@@ -40,9 +40,10 @@ export const sideId = (outcome: number, side: Side) => outcome * 10 + side;
 export const sideAsset = (outcome: number, side: Side) => OUTCOME_ASSET_OFFSET + sideId(outcome, side);
 /** The coin name of one side's book, trades and orders: "#" and its side id. */
 export const bookCoin = (outcome: number, side: Side) => `#${sideId(outcome, side)}`;
-/** A side's coin name in spot balances: "+" and its side id. */
-
-/** The outcome and side of a "#" or "+" coin name, or null for any other coin. */
+/**
+ * The outcome and side of a coin name: "#" and the side id for its book and orders, "+" and the
+ * side id in spot balances. Null for any other coin.
+ */
 export function parseCoin(coin: string): { outcome: number; side: Side } | null {
   const m = /^[#+](\d{1,10})$/.exec(coin);
   if (!m) return null;
@@ -261,9 +262,9 @@ export class HlClient {
   }
 
   /**
-   * Posts a signed action, with no way to call it off: once it may have reached Hyperliquid, its
-   * answer is what tells the person whether it went through. Its answer, parsed; HlFailure with
-   * `landed` when it may have gone through without one.
+   * Posts a signed action, with no way to call it off: once it may have reached Hyperliquid, only
+   * Hyperliquid's answer says whether it went through. Resolves to the parsed answer, or throws an
+   * HlFailure with `landed` set when the action may have gone through without one.
    */
   exchange(signed: SignedAction, timeoutMs = this.timeoutMs): Promise<unknown> {
     return this.post("exchange", { ...signed, vaultAddress: null }, undefined, timeoutMs);
@@ -339,7 +340,7 @@ async function bounded(res: Response, max = MAX_BYTES): Promise<string> {
   return new TextDecoder().decode(concatBytes(...chunks));
 }
 
-/** Hyperliquid's refusal of an order or cancel, in a sentence, with its own words when they help. */
+/** Hyperliquid refusals the bridge rewords, matched on Hyperliquid's own text. */
 const REFUSALS: [RegExp, string][] = [
   [
     /^User or API Wallet 0x[0-9a-f]{40} does not exist|^Must deposit before performing actions/i,
@@ -365,7 +366,7 @@ const REFUSALS: [RegExp, string][] = [
   ],
   [
     /builder fee has not been approved/i,
-    "Hyperliquid refused the builder fee on this sell. Nothing was placed; try again, and the bridge checks the approval afresh.",
+    "Hyperliquid refused the builder fee on this sell. Nothing was placed. Try again: the bridge checks the approval again on every sell.",
   ],
   [
     /too many (cumulative )?requests/i,
@@ -382,6 +383,7 @@ export function hlWords(raw: string): string {
   return line.length > 200 ? `${line.slice(0, 199)}…` : line;
 }
 
+/** A refusal of an order or cancel in a sentence, or in Hyperliquid's own words when the bridge doesn't know it. */
 export function refusalText(raw: string): string {
   for (const [re, plain] of REFUSALS) if (re.test(raw)) return plain;
   return `Hyperliquid refused it: ${JSON.stringify(hlWords(raw))}.`;

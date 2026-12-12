@@ -14,7 +14,7 @@ unless you would rather we did not.
 ## Scope
 
 - This package, `@hyperodds/mcp`, and the Claude Desktop extension built from it, `hyperodds.mcpb`,
-  including how they keep the forecaster key and the trading key, and what they sign.
+  including how they keep the forecaster key and the API wallet's key, and what they sign.
 - The hosted MCP endpoint it talks to, `https://api.usehyperodds.com/mcp`.
 
 Report problems in the console at usehyperodds.com the same way. Issues in Hyperliquid,
@@ -79,7 +79,7 @@ such as the curve's order minus 1, or one of the 20 default accounts of Hardhat 
 errors name the variable or the file, never the key. A key the bridge makes is random and gets none
 of these checks.
 
-## The trading key
+## The API wallet's key
 
 Trading is off until the person turns it on with `npx @hyperodds/mcp trading on` in a terminal,
 which requires a typed `yes`. The bridge then keeps an API wallet's key and the person's limits in
@@ -100,9 +100,9 @@ origin are fixed in the bridge, not read from Hyperodds. The confirmation names 
 Hyperliquid's market data does, with line breaks and invisible formatting removed from market text,
 and the bridge refuses an order when Hyperodds names the sides differently.
 
-The limits are enforced by the bridge, in files of the person's own. An agent that can run commands
-or edit files as that person could change them, as it could any of their files; the limits guard
-against an agent that only has the MCP tools.
+The bridge enforces the limits and keeps them in the person's own files. An agent that can run
+commands or edit files as that person could change them, as it could any of their files, so the
+limits guard against an agent that has only the MCP tools.
 
 ## Dependency advisories
 

@@ -39,9 +39,9 @@ Environment:
                               or empty to sign them here (default on), in any letter case
   HYPERODDS_FORECAST_LIMIT    most forecasts signed in a session, from start to exit
                               (default ${FORECAST_LIMIT})
-  HYPERODDS_SITE_URL          site that publishes the server's forecast records, for links to
-                              them, https or on this computer (default https://usehyperodds.com
-                              with the hosted server)
+  HYPERODDS_SITE_URL          site that publishes the server's forecast records and market pages,
+                              for links to them, https or on this computer (default
+                              https://usehyperodds.com with the hosted server)
   HTTPS_PROXY                 proxy for an https server
   HTTP_PROXY                  proxy for an http server
   NO_PROXY                    hosts to reach without the proxy
@@ -131,7 +131,20 @@ const signs = !["off", "false"].includes(signing.trim().toLowerCase());
 const envKey = takeKey();
 const keyFile = process.env.HYPERODDS_FORECAST_KEY_FILE || undefined;
 const limit = process.env.HYPERODDS_FORECAST_LIMIT?.trim() || String(FORECAST_LIMIT);
-let site: string | undefined;
+// Answers link forecast records and market pages only on a site known to publish them: the one
+// HYPERODDS_SITE_URL names when it is usable, usehyperodds.com with the hosted server, else none. A
+// link is no reason to refuse a forecast or an order, so a site the bridge can't use goes unlinked.
+const siteSetting = process.env.HYPERODDS_SITE_URL;
+const siteFault = siteSetting && urlProblem("HYPERODDS_SITE_URL", siteSetting, "site");
+if (siteFault) log(`${siteFault} Answers link no forecast record or market page until that is fixed.`);
+const pages = siteFault
+  ? undefined
+  : siteSetting
+    ? new URL(siteSetting).href
+    : target.hostname === "api.usehyperodds.com"
+      ? "https://usehyperodds.com/"
+      : undefined;
+const site = signs ? pages : undefined;
 // Without a key the bridge can't tell which forecaster is this computer's, so a bad key setting costs
 // the record tools that, where the other settings cost only forecasts.
 const keyFaults: string[] = [];
@@ -145,13 +158,6 @@ if (signs) {
   problems.push(...keyFaults);
   if (!/^\d{1,6}$/.test(limit) || Number(limit) < 1)
     problems.push("HYPERODDS_FORECAST_LIMIT must be a whole number of forecasts, from 1 to 999999.");
-  // Answers link a forecaster's public record only on a site known to publish it. A link is no
-  // reason to refuse a forecast, so a site the bridge can't use only goes unlinked.
-  const siteSetting = process.env.HYPERODDS_SITE_URL;
-  const siteFault = siteSetting && urlProblem("HYPERODDS_SITE_URL", siteSetting, "site");
-  if (siteFault) log(`${siteFault} Answers link no forecast record until that is fixed.`);
-  else if (siteSetting) site = new URL(siteSetting).href;
-  else if (target.hostname === "api.usehyperodds.com") site = "https://usehyperodds.com/";
 }
 const forecastsOff = problems[0];
 if (forecastsOff)
@@ -165,16 +171,6 @@ if (keyFault)
 // The client went away: nothing is left to answer.
 process.stdout.on("error", () => process.exit(0));
 const write = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
-// Market pages, which the trading tools link whether or not forecasts are signed here: on the site
-// HYPERODDS_SITE_URL names when the bridge can use it, none when it can't, else on Hyperodds' own.
-const siteSetting = process.env.HYPERODDS_SITE_URL;
-const pages = siteSetting
-  ? urlProblem("HYPERODDS_SITE_URL", siteSetting, "site")
-    ? undefined
-    : new URL(siteSetting).href
-  : target.hostname === "api.usehyperodds.com"
-    ? "https://usehyperodds.com/"
-    : undefined;
 const bridge = new Bridge({
   trading: { file: tradingPath(keyPath()), siteUrl: pages },
   url: target.href,

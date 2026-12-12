@@ -31,7 +31,7 @@ import {
 import { HlClient } from "./hyperliquid.js";
 import { FIX_SETTING, type KeySource, openKey, type Signer } from "./key.js";
 import { count, duration, SignedTimes } from "./times.js";
-import { type Call, type Decision, LOCAL_TOOLS, Trader } from "./trader.js";
+import { LOCAL_TOOLS, Trader } from "./trader.js";
 
 type Id = string | number;
 type Json = Record<string, unknown>;
@@ -60,6 +60,19 @@ interface Message {
  */
 type Resent = "lost" | "refused" | false;
 type Sent = { answer: Message | null } | { refused: string } | { lost: string; resent: Resent };
+
+/**
+ * The person's answer to a confirmation, none before too little of the call's time was left, the
+ * client gone before one came, or too little time left of the call to send.
+ */
+export type Decision = "accepted" | "declined" | "unanswered" | "closed" | "late";
+
+/** A request from the client being answered: cancelled through its signal, due by its deadline. */
+export interface Call {
+  signal: AbortSignal;
+  /** On the bridge's clock. */
+  deadline: number;
+}
 
 export interface BridgeOptions {
   url: string;

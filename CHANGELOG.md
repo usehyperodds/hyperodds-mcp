@@ -14,8 +14,9 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
   approval's expiry, your limits and today's buys; `trading off` deletes the key.
 - `hl_order` places one limit order on a HIP-4 market for your account, signed on your machine with
   that API wallet and sent straight to Hyperliquid. The bridge checks the price grid, the $1 minimum
-  and your limits, shows the order with the book and Hyperodds' fair line for your yes, and never
-  sends an order twice: an order whose answer is lost is looked up by its client order id.
+  and your limits and, with confirmation on, shows you the order with the book and Hyperodds' fair
+  line and waits for your yes. It never sends an order twice: an order whose answer is lost is
+  looked up by its client order id.
 - `hl_cancel` cancels one open order, or every open order on one side of a market.
 - `hl_account` reads any Hyperliquid account's spot USDC, HIP-4 positions valued at the mid price
   and open outcome orders straight from Hyperliquid, without trading set up.

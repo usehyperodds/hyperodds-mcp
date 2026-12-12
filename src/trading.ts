@@ -29,7 +29,9 @@ export const DEFAULT_MAX_ORDER_USD = 25;
 export const DEFAULT_MAX_DAY_USD = 100;
 /** The highest limit `trading on` takes, per order or per day. */
 export const MAX_LIMIT_USD = 1_000_000;
-const TURN_ON = "npx @hyperodds/mcp trading on";
+export const TRADING_ON = "npx @hyperodds/mcp trading on";
+export const TRADING_OFF = "npx @hyperodds/mcp trading off";
+export const TRADING_STATUS = "npx @hyperodds/mcp trading status";
 const posix = process.platform !== "win32";
 
 export interface TradingSettings {
@@ -43,7 +45,7 @@ export interface TradingSettings {
   confirmEach: boolean;
 }
 
-/** Whatever `trading on` can keep from settings it can't use as they are. */
+/** What `trading on` keeps from the settings already there, usable or not. */
 export interface EarlierSettings {
   key: Uint8Array | null;
   maxOrderUsd: number | null;
@@ -55,7 +57,7 @@ export interface EarlierSettings {
 export const tradingPath = (defaultKeyPath: string) => join(dirname(defaultKeyPath), "trading.json");
 const spendPath = (file: string) => join(dirname(file), "trading-spend.json");
 
-const isPlain = (v: unknown): v is Record<string, unknown> =>
+export const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 /** A limit below Hyperliquid's minimum order would refuse every buy. */
 const isLimit = (v: unknown): v is number =>
@@ -99,8 +101,8 @@ export function readEarlier(file: string): EarlierSettings | null {
 }
 
 /**
- * For `trading off`: the API wallet the file names and how many names the file has, read without
- * the checks trading needs, since the file is about to go. Null when there is nothing to read.
+ * For `trading off`: the API wallet the file names and its hard link count, read without the checks
+ * trading needs, since the file is about to go. Null when there is nothing to read.
  */
 export function describeTrading(file: string): { wallet: string | null; links: number } | null {
   let fd: number;
@@ -112,11 +114,14 @@ export function describeTrading(file: string): { wallet: string | null; links: n
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > 10_000) return { wallet: null, links: stat.nlink };
-    const data: unknown = JSON.parse(readFileSync(fd, "utf8"));
-    const wallet = isPlain(data) && typeof data.apiWallet === "string" ? data.apiWallet.toLowerCase() : "";
-    return { wallet: /^0x[0-9a-f]{40}$/.test(wallet) ? wallet : null, links: stat.nlink };
-  } catch {
-    return { wallet: null, links: 1 };
+    let named = "";
+    try {
+      const data: unknown = JSON.parse(readFileSync(fd, "utf8"));
+      if (isPlain(data) && typeof data.apiWallet === "string") named = data.apiWallet.toLowerCase();
+    } catch {
+      // A file that isn't JSON names no wallet; it is deleted all the same.
+    }
+    return { wallet: /^0x[0-9a-f]{40}$/.test(named) ? named : null, links: stat.nlink };
   } finally {
     closeSync(fd);
   }
@@ -133,7 +138,7 @@ function readTradingText(file: string): string | null {
     // FreeBSD answers a link with EMLINK.
     if (code === "ELOOP" || code === "EMLINK")
       throw new Error(
-        `${file} is a link, not the trading settings themselves, so the bridge won't trade. Run \`npx @hyperodds/mcp trading off\` to remove it, then \`${TURN_ON}\`.`,
+        `${file} is a link, not the trading settings themselves, so the bridge won't trade. Run \`npx @hyperodds/mcp trading off\` to remove it, then \`${TRADING_ON}\`.`,
       );
     throw new Error(`Could not read the trading settings at ${file} (${code}).`);
   }
@@ -143,15 +148,15 @@ function readTradingText(file: string): string | null {
       if (!stat.isFile()) throw new Error(`${file} is not a file, so the bridge won't trade.`);
       if (stat.uid !== process.getuid?.())
         throw new Error(
-          `${file}, the trading key, belongs to another user of this computer, so the bridge won't trade with it.`,
+          `${file}, which holds the API wallet's key, belongs to another user of this computer, so the bridge won't trade with it.`,
         );
       if ((stat.mode & 0o077) !== 0)
         throw new Error(
-          `Other users of this computer could read or change ${file}, the trading key, so the bridge won't trade with it. If nobody else could have read it, run: chmod 600 "${file}". Otherwise, since whoever read it can trade for the account that approved its API wallet, run \`npx @hyperodds/mcp trading off\`, remove that API wallet on Hyperliquid, then run \`${TURN_ON}\` for a new one.`,
+          `Other users of this computer could read or change ${file}, which holds the API wallet's key, so the bridge won't trade with it. If nobody else could have read it, run: chmod 600 "${file}". Otherwise, since whoever read it can trade for the account that approved its API wallet, run \`npx @hyperodds/mcp trading off\`, remove that API wallet on Hyperliquid, then run \`${TRADING_ON}\` for a new one.`,
         );
       if (stat.nlink > 1)
         throw new Error(
-          `${file} is a hard link: the trading key in it also lives under another name, so the bridge won't trade with it. Delete the other copy, or run \`npx @hyperodds/mcp trading off\` and start again.`,
+          `${file} is a hard link: the API wallet's key in it also lives under another name, so the bridge won't trade with it. Delete the other copy, or run \`npx @hyperodds/mcp trading off\` and start again.`,
         );
       checkFolder(dirname(file), undefined, "trading");
     }
@@ -164,7 +169,7 @@ function readTradingText(file: string): string | null {
 
 function parseTrading(text: string, file: string): TradingSettings {
   const broken = (why: string) =>
-    new Error(`${file} ${why}, so the bridge won't trade. Run \`${TURN_ON}\` to set trading up again.`);
+    new Error(`${file} ${why}, so the bridge won't trade. Run \`${TRADING_ON}\` to set trading up again.`);
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -182,7 +187,7 @@ function parseTrading(text: string, file: string): TradingSettings {
   if (typeof data.confirmEach !== "boolean") throw broken("doesn't say whether to confirm each order");
   if (data.risksVersion !== RISKS_VERSION || typeof data.acceptedRisks !== "string")
     throw new Error(
-      `The risks of trading through Hyperodds MCP have changed since you accepted them, so the bridge won't trade until you read them again. Run \`${TURN_ON}\`; it keeps your API wallet.`,
+      `The risks of trading through Hyperodds MCP have changed since you accepted them, so the bridge won't trade until you read them again. Run \`${TRADING_ON}\`; it keeps your API wallet.`,
     );
   return { wallet, maxOrderUsd: data.maxOrderUsd, maxDayUsd: data.maxDayUsd, confirmEach: data.confirmEach };
 }
@@ -247,7 +252,7 @@ export const newTradingKey = () => secp256k1.utils.randomSecretKey();
 
 export const utcDay = (nowMs: number) => new Date(nowMs).toISOString().slice(0, 10);
 /** Order costs have at most five decimals: a price on the 0.00001 grid times whole shares. */
-const exact = (usd: number) => Math.round(usd * 100_000) / 100_000;
+export const exact = (usd: number) => Math.round(usd * 100_000) / 100_000;
 const MAX_SPEND_BYTES = 10_000;
 
 /**
@@ -359,11 +364,11 @@ export class Spend {
     } catch {
       throw refuse("is not valid JSON");
     }
-    if (!isPlain(data)) throw refuse("holds something other than each day's spend");
+    if (!isPlain(data)) throw refuse("holds something other than what each day's buys cost");
     const days: Record<string, number> = {};
     for (const [day, usd] of Object.entries(data)) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof usd !== "number" || !Number.isFinite(usd) || usd < 0)
-        throw refuse("holds something other than each day's spend");
+        throw refuse("holds something other than what each day's buys cost");
       days[day] = usd;
     }
     return days;

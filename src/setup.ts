@@ -21,6 +21,9 @@ import {
   readTrading,
   removeTrading,
   Spend,
+  TRADING_OFF,
+  TRADING_ON,
+  TRADING_STATUS,
   type TradingSettings,
   writeTrading,
 } from "./trading.js";
@@ -43,8 +46,6 @@ export const TRADING_USAGE = `Usage: npx @hyperodds/mcp trading <on | status | o
   status  show this computer's API wallet, the account it trades for and its limits
   off     delete this computer's API wallet key, so the bridge can't place orders`;
 
-const ON = "npx @hyperodds/mcp trading on";
-const OFF = "npx @hyperodds/mcp trading off";
 const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
 function risks(file: string): string {
@@ -99,7 +100,7 @@ export async function trading(command: string | undefined, io: SetupIo): Promise
   }
   if (command !== "on") throw new UsageError(`Unknown command trading ${command}.`);
   if (!io.interactive) {
-    fail(`Run \`${ON}\` in a terminal: it asks you to read the risks and type yes.`);
+    fail(`Run \`${TRADING_ON}\` in a terminal: it asks you to read the risks and type yes.`);
     return 2;
   }
   // Problems with the folder or a key others could read stop here, before any question, and a key
@@ -182,7 +183,7 @@ export async function trading(command: string | undefined, io: SetupIo): Promise
       say(`       ${wallet}`);
       say("  3. Choose how long it stays valid, then authorize it and sign in your wallet.");
       say();
-      say(`\`npx @hyperodds/mcp trading status\` shows when Hyperliquid has approved it.`);
+      say(`\`${TRADING_STATUS}\` shows when Hyperliquid has approved it.`);
     }
     say("Restart your AI app, or have it reload its tools, so it lists the order tools.");
     return 0;
@@ -287,7 +288,7 @@ async function status(
     return 1;
   }
   if (!s) {
-    say(`Trading is off on this computer: there is no ${shown}. \`${ON}\` turns it on.`);
+    say(`Trading is off on this computer: there is no ${shown}. \`${TRADING_ON}\` turns it on.`);
     return 0;
   }
   const wallet = s.wallet.address;
@@ -336,6 +337,8 @@ async function status(
     `  Builder fee:  ${fee === null ? "couldn't ask Hyperliquid" : Number(fee) >= BUILDER_FEE ? "Hyperodds' 0.1% on sells is approved" : "not approved, so sells carry no Hyperodds fee"}`,
   );
   if (expired)
-    say(`\nThe approval has expired. Approve the API wallet again at ${API_WALLET_PAGE}, or run \`${OFF}\`.`);
+    say(
+      `\nThe approval has expired. Approve the API wallet again at ${API_WALLET_PAGE}, or run \`${TRADING_OFF}\`.`,
+    );
   return 0;
 }

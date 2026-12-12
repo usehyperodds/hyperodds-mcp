@@ -85,7 +85,7 @@ const MADE = {
 };
 type Fixes = typeof MADE;
 
-/** The same for the default folder when the key is elsewhere, and it holds only forecast-times.json. */
+/** The same for the default folder when it holds only forecast-times.json or trading.json. */
 const TIMES: Fixes = {
   ...MADE,
   folderLink: "Move the folder it points to into its place, or move the link aside.",
@@ -106,14 +106,14 @@ const NAMED: typeof MADE = {
 };
 
 /**
- * What a checked folder holds, as its errors name it: the forecaster key, or, when the key is
- * given some other way, only forecast-times.json.
+ * What a checked folder holds, as its errors name it: the forecaster key; only forecast-times.json,
+ * when the key is given some other way; or trading.json.
  */
 export type Holds = "key" | "times" | "trading";
 const HELD = {
   key: { folder: "the folder that holds the forecaster key", parent: "the forecaster key's folder" },
   times: { folder: "the folder that holds forecast-times.json", parent: "the folder of forecast-times.json" },
-  trading: { folder: "the folder that holds the trading key", parent: "the trading key's folder" },
+  trading: { folder: "the folder that holds trading.json", parent: "the folder of trading.json" },
 };
 
 /** Whoever can change a link on the way to the key could choose the key the bridge signs with. */
@@ -147,10 +147,10 @@ export function checkFolder(dir: string, fixes?: Fixes, holds: Holds = "key"): v
     );
 }
 
-/** Makes the folder for the key and the forecast times if it is missing, then checks it. */
+/** Makes the folder for the key, the forecast times or trading.json if it is missing, then checks it. */
 export function prepareFolder(dir: string, holds: Holds = "key"): void {
   const fix = holds === "key" ? MADE : TIMES;
-  const what = { key: "the forecaster key", times: "forecast-times.json", trading: "the trading key" }[holds];
+  const what = { key: "the forecaster key", times: "forecast-times.json", trading: "trading.json" }[holds];
   // Before mkdir, which follows links.
   checkLinks(dir, fix, holds);
   try {

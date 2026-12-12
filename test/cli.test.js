@@ -415,7 +415,7 @@ describe("hyperodds-mcp", () => {
         assert.equal(r.code, 0, bad);
         assert.match(
           r.stderr,
-          /^hyperodds-mcp: HYPERODDS_SITE_URL .+ Answers link no forecast record until that is fixed\.\n$/,
+          /^hyperodds-mcp: HYPERODDS_SITE_URL .+ Answers link no forecast record or market page until that is fixed\.\n$/,
           bad,
         );
         assert.ok(!r.stderr.includes(bad) && !r.stderr.includes("s3cret"), bad);
@@ -429,7 +429,7 @@ describe("hyperodds-mcp", () => {
       );
       assert.equal(
         plain.stderr,
-        "hyperodds-mcp: HYPERODDS_SITE_URL must be https unless the site is on this computer (localhost, 127.x.x.x or [::1]). Answers link no forecast record until that is fixed.\n",
+        "hyperodds-mcp: HYPERODDS_SITE_URL must be https unless the site is on this computer (localhost, 127.x.x.x or [::1]). Answers link no forecast record or market page until that is fixed.\n",
       );
       for (const id of [1, 2]) {
         assert.equal(plain.answers[id].result.structuredContent.status, "recorded");
@@ -664,7 +664,11 @@ describe("hyperodds-mcp", () => {
         assert.equal(r.answers[1].result.structuredContent.status, "draft", name);
         assert.equal(r.answers[1].result.structuredContent.forecaster, null, name);
         assert.deepEqual(r.answers[2].error, { code: -32602, message: "address: Required" }, name);
-        assert.equal(r.stderr, "", name);
+        // A site the bridge can't use is still said once, since the trading tools link market pages.
+        const said = settings.HYPERODDS_SITE_URL
+          ? /^hyperodds-mcp: HYPERODDS_SITE_URL .+ until that is fixed\.\n$/
+          : /^$/;
+        assert.match(r.stderr, said, name);
       }
       assert.equal(existsSync(join(home, "hyperodds")), false);
       assert.equal(server.recorded.length, 0);
