@@ -3,9 +3,12 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { Bridge, FORECAST_LIMIT, withoutHome } from "./bridge.js";
+import { HlClient } from "./hyperliquid.js";
 import { envKeyProblem, keyPath, keyProblem, takeKey } from "./key.js";
 import { Lines } from "./lines.js";
 import { proxyNote } from "./proxy.js";
+import { TRADING_USAGE, trading } from "./setup.js";
+import { tradingPath } from "./trading.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const DEFAULT_URL = "https://api.usehyperodds.com/mcp";
@@ -19,6 +22,11 @@ command: npx -y @hyperodds/mcp@${version}
 Options:
   -h, --help                  show this help
   -v, --version               show the version
+
+Trading on Hyperliquid, off until you turn it on in a terminal:
+  trading on                  read the risks, set your limits and turn it on
+  trading status              show the API wallet, its account and its limits
+  trading off                 delete this computer's API wallet key
 
 Environment:
   HYPERODDS_MCP_URL           server to forward to, https or on this computer
@@ -46,7 +54,24 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-const [arg, extra] = process.argv.slice(2).filter((a) => a !== "--");
+const [arg, extra, more] = process.argv.slice(2).filter((a) => a !== "--");
+if (arg === "trading") {
+  if (more !== undefined) {
+    console.error(`hyperodds-mcp: Unknown argument ${more}.\n\n${TRADING_USAGE}`);
+    process.exit(2);
+  }
+  const code = await trading(extra, {
+    input: process.stdin,
+    output: process.stdout,
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    file: tradingPath(keyPath()),
+    hl: new HlClient({ userAgent: `hyperodds-mcp/${version} node/${process.versions.node}` }),
+  }).catch((error: Error) => {
+    console.error(`hyperodds-mcp: ${withoutHome(error.message, homedir())}`);
+    return 1;
+  });
+  process.exit(code);
+}
 if (arg === "--help" || arg === "-h") {
   console.log(USAGE);
   process.exit(0);
@@ -132,7 +157,10 @@ if (keyFault)
 // The client went away: nothing is left to answer.
 process.stdout.on("error", () => process.exit(0));
 const write = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
+// Links to market pages, which the trading tools give whether or not forecasts are signed here.
+const pages = site ?? (target.hostname === "api.usehyperodds.com" ? "https://usehyperodds.com/" : undefined);
 const bridge = new Bridge({
+  trading: { file: tradingPath(keyPath()), siteUrl: pages },
   url: target.href,
   label: target.href === DEFAULT_URL ? "Hyperodds" : `${shown} (set by HYPERODDS_MCP_URL)`,
   write,

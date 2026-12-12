@@ -1,7 +1,7 @@
 {
   "name": "@hyperodds/mcp",
   "version": "0.3.2",
-  "description": "Hyperliquid HIP-4 market data, Lighter equity research and forecasts signed on your machine for Hyperodds' public record, through a local MCP bridge.",
+  "description": "Hyperliquid HIP-4 market data, opt-in HIP-4 trading through an API wallet you approve, Lighter equity research and forecasts signed on your machine for Hyperodds' public record, through a local MCP bridge.",
   "keywords": [
     "mcp",
     "mcp-server",
@@ -9,6 +9,7 @@
     "hyperliquid",
     "hip-4",
     "outcome-markets",
+    "trading",
     "prediction-markets",
     "equity-research",
     "forecasting",
@@ -44,7 +45,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "npm run build && node --test test/forecast.test.js test/equity.test.js test/key.test.js test/bridge.test.js test/cli.test.js test/proxy.test.js test/sdk.test.js test/mcpb.test.js",
+    "test": "npm run build && node --test test/forecast.test.js test/equity.test.js test/key.test.js test/bridge.test.js test/cli.test.js test/proxy.test.js test/sdk.test.js test/mcpb.test.js test/trading.test.js",
     "mcpb": "npm run build && node scripts/mcpb.mjs",
     "prepack": "npm run build"
   },

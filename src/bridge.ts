@@ -28,8 +28,10 @@ import {
   type Names,
   namesFrom,
 } from "./forecast.js";
+import { HlClient } from "./hyperliquid.js";
 import { FIX_SETTING, type KeySource, openKey, type Signer } from "./key.js";
 import { count, duration, SignedTimes } from "./times.js";
+import { LOCAL_TOOLS, Trader } from "./trader.js";
 
 type Id = string | number;
 type Json = Record<string, unknown>;
@@ -112,6 +114,19 @@ export interface BridgeOptions {
   /** Written as ~ in what the client sees. Default: the user's home folder. */
   home?: string;
   now?: () => number;
+  /**
+   * Hyperliquid tools answered here: hl_account always, hl_order and hl_cancel once trading.json
+   * exists. Without this option the bridge forwards every tool call.
+   */
+  trading?: {
+    /** trading.json. */
+    file: string;
+    /** Hyperliquid's API origin. Default: https://api.hyperliquid.xyz. */
+    hlUrl?: string;
+    hlFetch?: typeof fetch;
+    /** Hyperodds' site, for links to market pages. Default: siteUrl. */
+    siteUrl?: string;
+  };
 }
 
 const PARSE_ERROR = -32700;
@@ -327,6 +342,7 @@ export class Bridge {
   /** The bridge's own reads from the server, for the names a forecast signs. */
   private reads = 0;
   private readonly pace: Pace;
+  private readonly trader?: Trader;
 
   constructor(private readonly opts: BridgeOptions) {
     this.timeoutMs = opts.timeoutMs ?? 30_000;
@@ -335,6 +351,18 @@ export class Bridge {
     this.clock = opts.clock ?? (() => performance.now());
     this.fetch = opts.fetch ?? fetch;
     this.pace = new Pace(this.clock);
+    if (opts.trading)
+      this.trader = new Trader({
+        hl: new HlClient({ url: opts.trading.hlUrl, fetch: opts.trading.hlFetch, userAgent: opts.userAgent }),
+        file: opts.trading.file,
+        readTool: (name, args, call, by) => this.readTool(name, args, call, by),
+        canConfirm: () => this.confirms,
+        confirm: (message, call) => this.askConfirmation(message, call),
+        left: (by) => this.left(by),
+        now: opts.now,
+        log: opts.log,
+        siteUrl: opts.trading.siteUrl ?? opts.siteUrl,
+      });
     const { keys } = opts;
     if (keys)
       this.times = new SignedTimes(
@@ -440,6 +468,9 @@ export class Bridge {
   private async answer(msg: Message, id: Id, call: Call): Promise<Message | null> {
     const off = this.opts.forecastsOff;
     const keys = this.opts.keys;
+    const tool = msg.method === "tools/call" ? msg.params?.name : undefined;
+    if (this.trader && typeof tool === "string" && LOCAL_TOOLS.has(tool))
+      return this.local(id, tool, msg.params?.arguments, call);
     if (off && msg.method === "tools/call") {
       const { name, arguments: args } = msg.params ?? {};
       if (name === "odds_forecast" || name === "odds_equity_forecast")
@@ -469,8 +500,46 @@ export class Bridge {
       if (ownRecord(name, args)) return this.record(msg, id, isRecord(args) ? args : {}, keys, call);
     }
     const response = await this.send(msg, id, call);
-    if (msg.method === "tools/list" && response) annotate(response, keys !== undefined);
+    if (msg.method === "tools/list" && response) {
+      annotate(response, keys !== undefined);
+      // After the last page of Hyperodds' tools.
+      const result = response.result as { tools?: unknown; nextCursor?: unknown } | undefined;
+      if (this.trader && Array.isArray(result?.tools) && result.nextCursor === undefined)
+        result.tools.push(...this.trader.tools());
+    }
     return response;
+  }
+
+  /** One of the bridge's own Hyperliquid tools, answered here. */
+  private async local(id: Id, name: string, args: unknown, call: Call): Promise<Message> {
+    const answer = await this.trader!.call(name, args, call);
+    const text = withoutHome(answer.text, this.opts.home ?? homedir());
+    const result: Json = { content: [{ type: "text", text }] };
+    if (answer.data) result.structuredContent = answer.data;
+    if (answer.isError) result.isError = true;
+    return { jsonrpc: "2.0", id, result };
+  }
+
+  /**
+   * Reads one of Hyperodds' tools for the bridge's own use, by `by`: the structured answer, or
+   * why there is none, in a sentence.
+   */
+  private async readTool(name: string, args: Json, call: Call, by: number): Promise<Json | string> {
+    let answer: Message | null;
+    try {
+      answer = await this.read(
+        { jsonrpc: "2.0", method: "tools/call", params: { name, arguments: args } },
+        call,
+        by,
+      );
+    } catch (error) {
+      if (call.signal.aborted) throw error;
+      return failureText(error, this.opts);
+    }
+    if (isRecord(answer?.error)) return errorText(answer.error.message);
+    const result = answer?.result;
+    if (result?.isError) return errorText(firstText(result.content));
+    return isRecord(result?.structuredContent) ? result.structuredContent : "the answer held no data.";
   }
 
   private async equityForecast(msg: Message, id: Id, args: Json, keys: KeySource, call: Call) {

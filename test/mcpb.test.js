@@ -15,6 +15,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(join(root, path), "utf8");
 const pkg = JSON.parse(read("package.json"));
 const manifest = JSON.parse(read("mcpb/manifest.json"));
+/** The hosted server's tools: the manifest's, less the ones the bridge answers itself. */
+const hosted = manifest.tools.filter((t) => !t.name.startsWith("hl_"));
 
 test("discovery metadata describes the same capabilities and endpoint", () => {
   const registry = JSON.parse(read("server.json"));
@@ -46,7 +48,7 @@ describe("Claude Desktop extension", () => {
         const body = JSON.parse(raw);
         if (body.id === undefined) return res.writeHead(202).end();
         const result =
-          body.method === "tools/list" ? { tools: manifest.tools } : { ua: req.headers["user-agent"] };
+          body.method === "tools/list" ? { tools: hosted } : { ua: req.headers["user-agent"] };
         const answer =
           body.method === "tools/call" ? forecasts.answer(body) : { jsonrpc: "2.0", id: body.id, result };
         res.writeHead(200, { "content-type": "application/json" });
@@ -129,10 +131,15 @@ describe("Claude Desktop extension", () => {
         "dist/cli.js",
         "dist/equity.js",
         "dist/forecast.js",
+        "dist/hyperliquid.js",
         "dist/key.js",
         "dist/lines.js",
+        "dist/msgpack.js",
         "dist/proxy.js",
+        "dist/setup.js",
         "dist/times.js",
+        "dist/trader.js",
+        "dist/trading.js",
         "icon-dark.png",
         "icon-light.png",
         "icon.png",
@@ -216,9 +223,10 @@ describe("Claude Desktop extension", () => {
         .map((a) => [a.id, a.result]),
     );
     assert.match(answers.get(1).ua, new RegExp(`^hyperodds-mcp/${pkg.version} node/`));
+    // The bridge adds hl_account to Hyperodds' tools; the order tools only once trading is on.
     assert.deepEqual(
       answers.get(2).tools.map((t) => t.name),
-      manifest.tools.map((t) => t.name),
+      [...hosted.map((t) => t.name), "hl_account"],
     );
     // Signing loads every file it needs from the bundle, and the key lands in the config directory.
     assert.equal(answers.get(3).structuredContent.status, "recorded");

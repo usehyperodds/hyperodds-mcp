@@ -5,6 +5,21 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ## [Unreleased]
 
+### Added
+
+- Trading on Hyperliquid, off until you turn it on. `npx @hyperodds/mcp trading on` shows the risks,
+  takes your limit for one buy and for a day, asks whether to confirm every order, and turns trading
+  on after you type `yes`. It keeps a new API wallet's key on your machine and gives you its address
+  to approve at app.hyperliquid.xyz/API. `trading status` shows the account that approved it, the
+  approval's expiry, your limits and today's buys; `trading off` deletes the key.
+- `hl_order` places one limit order on a HIP-4 market for your account, signed on your machine with
+  that API wallet and sent straight to Hyperliquid. The bridge checks the price grid, the $1 minimum
+  and your limits, shows the order with the book and Hyperodds' fair line for your yes, and never
+  sends an order twice: an order whose answer is lost is looked up by its client order id.
+- `hl_cancel` cancels one open order, or every open order on one side of a market.
+- `hl_account` reads any Hyperliquid account's spot USDC, HIP-4 positions valued at the mid price
+  and open outcome orders straight from Hyperliquid, without trading set up.
+
 ## [0.3.2] - 2026-12-09
 
 ### Added

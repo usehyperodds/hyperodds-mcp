@@ -14,7 +14,7 @@ unless you would rather we did not.
 ## Scope
 
 - This package, `@hyperodds/mcp`, and the Claude Desktop extension built from it, `hyperodds.mcpb`,
-  including how they keep the forecaster key and what they sign.
+  including how they keep the forecaster key and the trading key, and what they sign.
 - The hosted MCP endpoint it talks to, `https://api.usehyperodds.com/mcp`.
 
 Report problems in the console at usehyperodds.com the same way. Issues in Hyperliquid,
@@ -78,6 +78,22 @@ anyone else could sign with: one byte repeated, a number within 2^64 of either e
 such as the curve's order minus 1, or one of the 20 default accounts of Hardhat and Anvil. Its
 errors name the variable or the file, never the key. A key the bridge makes is random and gets none
 of these checks.
+
+## The trading key
+
+Trading is off until the person turns it on with `npx @hyperodds/mcp trading on` in a terminal,
+which requires a typed `yes`. The bridge then keeps an API wallet's key and the person's limits in
+`trading.json`, beside the forecaster key, written with mode 600 to a temporary name and moved into
+place. It reads the file again before every order and cancel, without following a link, and refuses
+to trade when the file is not a regular file, belongs to another user, can be read or written by
+its group or other users, has more than one hard link, or names an API wallet other than its key's.
+The folder gets the same checks as the forecaster key's.
+
+The key can sign only what Hyperliquid lets an API wallet sign for the account that approved it:
+orders and cancels, never withdrawals or transfers. The bridge signs only the order and cancel
+actions it builds itself from checked arguments, never an action or typed data a server sent it.
+Each order carries a 60-second deadline and is sent once. Builder fee, builder address and the
+Hyperliquid API origin are fixed in the bridge, not read from Hyperodds.
 
 ## Dependency advisories
 

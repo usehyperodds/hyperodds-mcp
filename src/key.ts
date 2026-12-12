@@ -109,10 +109,11 @@ const NAMED: typeof MADE = {
  * What a checked folder holds, as its errors name it: the forecaster key, or, when the key is
  * given some other way, only forecast-times.json.
  */
-export type Holds = "key" | "times";
+export type Holds = "key" | "times" | "trading";
 const HELD = {
   key: { folder: "the folder that holds the forecaster key", parent: "the forecaster key's folder" },
   times: { folder: "the folder that holds forecast-times.json", parent: "the folder of forecast-times.json" },
+  trading: { folder: "the folder that holds the trading key", parent: "the trading key's folder" },
 };
 
 /** Whoever can change a link on the way to the key could choose the key the bridge signs with. */
@@ -131,7 +132,7 @@ function checkLinks(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void 
 }
 
 /** Anyone who owns or can write to the key's folder could put a key of their own in its place. */
-function checkFolder(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void {
+export function checkFolder(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void {
   if (!posix) return;
   checkLinks(dir, fix, holds);
   const stat = statSync(dir);
@@ -148,12 +149,12 @@ function checkFolder(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void
 /** Makes the folder for the key and the forecast times if it is missing, then checks it. */
 export function prepareFolder(dir: string, holds: Holds = "key"): void {
   const fix = holds === "key" ? MADE : TIMES;
+  const what = { key: "the forecaster key", times: "forecast-times.json", trading: "the trading key" }[holds];
   // Before mkdir, which follows links.
   checkLinks(dir, fix, holds);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch (error) {
-    const what = holds === "key" ? "the forecaster key" : "forecast-times.json";
     throw new Error(`Could not make ${dir}, the folder for ${what} (${errno(error)}).`);
   }
   // Again, for a link put in place while mkdir ran.
