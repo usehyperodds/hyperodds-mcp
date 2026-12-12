@@ -213,7 +213,7 @@ describe("Hyperliquid signing", () => {
 describe("trading settings", () => {
   test("are private to this user and read back whole", () => {
     const file = setUp();
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     const s = readTrading(file);
     assert.equal(s.wallet.address, WALLET);
     assert.equal(s.maxOrderUsd, 25);
