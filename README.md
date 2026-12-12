@@ -389,9 +389,9 @@ It shows the risks, asks for your limits and whether you want to confirm every o
 trading on only after you type `yes`. Then it gives you the address of a new API wallet. To approve
 it, open [app.hyperliquid.xyz/API](https://app.hyperliquid.xyz/API) with the wallet you trade from,
 give the API wallet a name, paste the address, choose how long it stays valid and sign.
-`npx @hyperodds/mcp trading status` shows when Hyperliquid has approved it. Restart your MCP client
-so it lists `hl_order` and `hl_cancel`. Running `trading on` again changes your limits and keeps
-the same API wallet.
+`npx @hyperodds/mcp trading status` shows when Hyperliquid has approved it. Restart your MCP client,
+or have it reload its tools, so it lists `hl_order` and `hl_cancel`. Running `trading on` again
+changes your limits and keeps the same API wallet, as long as `trading.json` still holds its key.
 
 ### What happens on each order
 
@@ -405,8 +405,9 @@ Before the bridge signs an order, it:
 - reads the market's title from Hyperodds and its side names and book from Hyperliquid, and stops
   if the two name the sides differently or a post-only order would trade at once;
 - with confirmation on, shows you the order, the most it can cost, the book and Hyperodds' fair
-  line, and waits for your yes. If your MCP client can't show a confirmation, the order is refused.
-  With confirmation off, approving the tool call in your client is the only confirmation.
+  line in an MCP elicitation form, as for forecasts, and waits for your yes. If your client doesn't
+  support elicitation forms, the order is refused and the refusal says why. With confirmation off,
+  approving the tool call in your client is the only confirmation.
 
 Each order carries a client order id and a 60-second deadline. If Hyperliquid's answer is lost on
 the way, the bridge never sends the order again. It looks the order up by its client order id and
@@ -417,9 +418,10 @@ sees it through even if your client cancels the call, and writes the result to i
 
 Your limits apply to buys made through the bridge on this computer. A buy counts at its full cost
 from the moment it's signed, whether it fills or not; one that Hyperliquid refuses doesn't count.
-Bridges running side by side on one computer share the count. Sells aren't limited, so you can
-always get out of a position. The limits hold an agent to what you set, but an agent that can also
-run commands or edit files on your computer could change them, as it could any of your files.
+Bridges running side by side on one computer share the count. Sells don't count against your
+limits, so a limit never keeps you in a position, though a sale still has to meet Hyperliquid's $1
+minimum. The limits hold an agent to what you set, but an agent that can also run commands or edit
+files on your computer could change them, as it could any of your files.
 
 Hyperliquid's own fees apply. Sells carry Hyperodds' builder fee of 0.1% only if your account has
 approved it, for example by trading in the [Hyperodds console](https://usehyperodds.com/console).

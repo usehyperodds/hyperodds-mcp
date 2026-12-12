@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -217,6 +227,13 @@ describe("trading settings", () => {
     assert.throws(() => readTrading(file), /Other users of this computer could read or change/);
   });
 
+  test("a limit under Hyperliquid's $1 minimum order isn't one the bridge uses", () => {
+    const file = setUp();
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...data, maxOrderUsd: 0.5 }), { mode: 0o600 });
+    assert.throws(() => readTrading(file), /limits the bridge can't use/);
+  });
+
   test("an edited key, limits or an old acceptance stop trading", () => {
     const file = setUp();
     const data = JSON.parse(readFileSync(file, "utf8"));
@@ -330,7 +347,9 @@ describe("hl_order", () => {
     const hl = fakeHl();
     const { call, asked } = trader(file, hl);
     let answer = await call("hl_order", { ...BUY, shares: 100 });
-    assert.match(answer.text, /could cost \$42.00, above the person's limit of \$25.00 an order/);
+    assert.match(answer.text, /could cost \$42.00, above the person's limit of \$25.00 a buy/);
+    // A refusal tells the agent the limits are the person's, never how to change them.
+    assert.doesNotMatch(answer.text, /trading on/);
     await new Spend(file).reserve(90, 100, NOW);
     answer = await call("hl_order", BUY);
     assert.match(answer.text, /already come to \$90.00 of the person's \$100.00 daily limit/);
@@ -363,7 +382,8 @@ describe("hl_order", () => {
   test("an app that can't ask places orders only when the person chose that", async () => {
     let hl = fakeHl();
     const refused = await trader(setUp(), hl, { canConfirm: false }).call("hl_order", BUY);
-    assert.match(refused.text, /ask them to confirm every order, and this app can't show a confirmation/);
+    assert.match(refused.text, /chose to confirm every order, and this app can't show a confirmation/);
+    assert.doesNotMatch(refused.text, /trading on/);
     assert.equal(hl.calls.exchange.length, 0);
     hl = fakeHl();
     const placed = await trader(setUp({ confirmEach: false }), hl, { canConfirm: false }).call(
@@ -477,7 +497,15 @@ describe("hl_order", () => {
       (await call("hl_order", { ...BUY, shares: 2, price: 0.3 })).text,
       /under Hyperliquid's \$1 minimum.*at least 4 shares/,
     );
-    assert.match((await call("hl_order", { ...BUY, shares: 1.5 })).text, /whole number of shares/);
+    assert.match(
+      (await call("hl_order", { ...BUY, action: "sell", shares: 5, price: 0.9 })).text,
+      /cheaper side's price, 0.1 here: 5 shares count as \$0.50\..*With 5 shares, the price has to be from 0.2 to 0.8\./,
+    );
+    assert.match(
+      (await call("hl_order", { ...BUY, shares: 1, price: 0.5 })).text,
+      /One share can never meet it/,
+    );
+    assert.match((await call("hl_order", { ...BUY, shares: 1.5 })).text, /whole number from 1 to/);
     assert.match((await call("hl_order", { ...BUY, leverage: 2 })).text, /takes no "leverage"/);
     assert.equal(hl.calls.exchange.length, 0);
   });
@@ -611,6 +639,8 @@ describe("hl_cancel and hl_account", () => {
     assert.equal(answer.data.positions.length, 1);
     assert.equal(answer.data.positions[0].valueUsd, 20);
     assert.equal(answer.data.positions[0].url, "https://site.test/m/5");
+    assert.equal(answer.data.positions[0].sideName, "Yes");
+    assert.equal(answer.data.openOrders[0].sideName, "No");
     assert.equal(answer.data.openOrders[0].side, 1);
     assert.equal(answer.data.openOrders[0].action, "buy");
     assert.equal(answer.data.trading.builderFeeOnSells, "0.1%");
@@ -777,12 +807,50 @@ describe("trading on, status and off", () => {
 
   test("anything but yes saves nothing, and no terminal turns nothing on", async () => {
     const file = join(folder(), "trading.json");
-    const io = terminal(["", "", "", "sure"]);
+    const io = terminal(["", "", "", "y"]);
     assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 1);
-    assert.equal(existsSync(file), false);
+    assert.match(io.text(), /A buy can cost up to \$25, and all buys up to \$100 a day\./);
+    assert.match(io.text(), /type the whole word yes/);
+    assert.equal(existsSync(dirname(file)), false);
     const quiet = terminal([]);
-    assert.equal(await trading("on", { ...quiet, interactive: false, file, hl: fakeHl() }), 2);
+    const errors = terminal([]);
+    assert.equal(
+      await trading("on", { ...quiet, errors: errors.output, interactive: false, file, hl: fakeHl() }),
+      2,
+    );
+    assert.equal(quiet.text(), "");
+    assert.match(errors.text(), /in a terminal/);
     assert.equal(existsSync(file), false);
+  });
+
+  test("a limit under $1 is asked again", async () => {
+    const file = join(folder(), "trading.json");
+    const io = terminal(["0.5", "2", "", "", "yes"]);
+    assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 0);
+    assert.match(io.text(), /from \$1, Hyperliquid's smallest order/);
+    assert.equal(readTrading(file).maxOrderUsd, 2);
+  });
+
+  test("on over settings with no usable key says it makes a new API wallet", async () => {
+    const file = setUp();
+    writeFileSync(file, "{", { mode: 0o600 });
+    const io = terminal(["", "", "", "yes"]);
+    assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 0);
+    assert.match(io.text(), /holds no API wallet key the bridge can use, so this sets up a new API wallet/);
+    assert.notEqual(readTrading(file).wallet.address, WALLET);
+  });
+
+  test("off on a link says the file it pointed to is still there", {
+    skip: process.platform === "win32",
+  }, async () => {
+    const real = setUp();
+    const file = join(folder(), "trading.json");
+    mkdirSync(dirname(file), { mode: 0o700 });
+    symlinkSync(real, file);
+    const io = terminal([]);
+    assert.equal(await trading("off", { ...io, interactive: false, file, hl: fakeHl() }), 0);
+    assert.match(io.text(), /was a link, and the link is deleted, but the file it pointed to is not/);
+    assert.equal(existsSync(real), true);
   });
 
   test("off deletes the key and says where to remove the API wallet", async () => {

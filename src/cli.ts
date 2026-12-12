@@ -24,9 +24,10 @@ Options:
   -v, --version               show the version
 
 Trading on Hyperliquid, off until you turn it on in a terminal:
-  trading on                  read the risks, set your limits and turn it on
-  trading status              show the API wallet, its account and its limits
-  trading off                 delete this computer's API wallet key
+  trading on                  read the risks, set your limits and turn trading on for this computer
+  trading status              show this computer's API wallet, the account it trades for and its limits
+  trading off                 delete this computer's API wallet key, so the bridge can't place orders
+  The API wallet's key and your limits are kept in ${withoutHome(tradingPath(keyPath()), homedir())}.
 
 Environment:
   HYPERODDS_MCP_URL           server to forward to, https or on this computer
@@ -56,6 +57,10 @@ function fail(message: string): never {
 
 const [arg, extra, more] = process.argv.slice(2).filter((a) => a !== "--");
 if (arg === "trading") {
+  if (more === "--help" || more === "-h") {
+    console.log(TRADING_USAGE);
+    process.exit(0);
+  }
   if (more !== undefined) {
     console.error(`hyperodds-mcp: Unknown argument ${more}.\n\n${TRADING_USAGE}`);
     process.exit(2);
@@ -63,6 +68,7 @@ if (arg === "trading") {
   const code = await trading(extra, {
     input: process.stdin,
     output: process.stdout,
+    errors: process.stderr,
     interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     file: tradingPath(keyPath()),
     hl: new HlClient({ userAgent: `hyperodds-mcp/${version} node/${process.versions.node}` }),

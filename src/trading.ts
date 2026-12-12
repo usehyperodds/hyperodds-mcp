@@ -20,6 +20,7 @@ import {
 import { dirname, join } from "node:path";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import { MIN_ORDER_USD } from "./hyperliquid.js";
 import { checkFolder, errno, prepareFolder, READ, type Signer, signer } from "./key.js";
 
 /** Bumped whenever the risks a person accepts change; an older acceptance turns trading off. */
@@ -56,8 +57,9 @@ const spendPath = (file: string) => join(dirname(file), "trading-spend.json");
 
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+/** A limit below Hyperliquid's minimum order would refuse every buy. */
 const isLimit = (v: unknown): v is number =>
-  typeof v === "number" && Number.isFinite(v) && v > 0 && v <= MAX_LIMIT_USD;
+  typeof v === "number" && Number.isFinite(v) && v >= MIN_ORDER_USD && v <= MAX_LIMIT_USD;
 
 /** The API wallet key in parsed settings, if it is one. */
 function keyOf(data: Record<string, unknown>): Uint8Array | null {
@@ -145,7 +147,7 @@ function readTradingText(file: string): string | null {
         );
       if ((stat.mode & 0o077) !== 0)
         throw new Error(
-          `Other users of this computer could read or change ${file}, the trading key, so the bridge won't trade with it. Anyone who read it can trade for your account: run \`npx @hyperodds/mcp trading off\`, remove its API wallet on Hyperliquid, then \`${TURN_ON}\` for a new one.`,
+          `Other users of this computer could read or change ${file}, the trading key, so the bridge won't trade with it. If nobody else could have read it, run: chmod 600 "${file}". Otherwise, since whoever read it can trade for the account that approved its API wallet, run \`npx @hyperodds/mcp trading off\`, remove that API wallet on Hyperliquid, then run \`${TURN_ON}\` for a new one.`,
         );
       if (stat.nlink > 1)
         throw new Error(
