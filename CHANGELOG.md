@@ -5,6 +5,8 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
 ### Added
 
 - Trading on Hyperliquid, off until you turn it on. `npx @hyperodds/mcp trading on` shows the risks,
@@ -458,6 +460,7 @@ Notable changes to `@hyperodds/mcp`, newest first. Versions follow
 - When `HYPERODDS_MCP_URL` points elsewhere, errors name that URL.
 - Closing stdin, the protocol's way to stop a server, drops what is in flight and exits.
 
+[0.4.0]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.4.0
 [0.3.2]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.2
 [0.3.1]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.1
 [0.3.0]: https://github.com/usehyperodds/hyperodds-mcp/releases/tag/v0.3.0

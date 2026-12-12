@@ -1,6 +1,6 @@
 {
   "name": "@hyperodds/mcp",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Hyperliquid HIP-4 market data and opt-in trading with an API wallet you approve, Lighter equity research, and forecasts signed on your machine for Hyperodds' public record, all through a local MCP bridge.",
   "keywords": [
     "mcp",
