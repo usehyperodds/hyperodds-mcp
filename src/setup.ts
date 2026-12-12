@@ -4,17 +4,20 @@
  * computer for them to approve on Hyperliquid. Nothing here runs from an MCP client.
  */
 import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { withoutHome } from "./bridge.js";
 import { API_WALLET_PAGE, BUILDER, BUILDER_FEE, type HlClient } from "./hyperliquid.js";
-import { signer } from "./key.js";
+import { prepareFolder, signer } from "./key.js";
 import {
   DEFAULT_MAX_DAY_USD,
   DEFAULT_MAX_ORDER_USD,
+  describeTrading,
+  type EarlierSettings,
   MAX_LIMIT_USD,
   newTradingKey,
+  readEarlier,
   readTrading,
-  readTradingKey,
   removeTrading,
   Spend,
   type TradingSettings,
@@ -38,8 +41,8 @@ export const TRADING_USAGE = `Usage: npx @hyperodds/mcp trading <on | status | o
   off     delete this computer's API wallet key, so the bridge can't place orders`;
 
 const ON = "npx @hyperodds/mcp trading on";
-const usd = (n: number) =>
-  `$${n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+const OFF = "npx @hyperodds/mcp trading off";
+const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
 function risks(file: string): string {
   return `Trading with Hyperodds MCP
@@ -60,7 +63,8 @@ Before you turn it on:
   - The API wallet's key is kept on this computer, in ${file}. Anyone who gets that file can trade
     for your account until you remove the API wallet on Hyperliquid or it expires.
   - Your limits apply to buys made through Hyperodds MCP on this computer. Sells always go
-    through, so you can get out of a position.
+    through, so you can get out of a position. An AI app that can also run commands or edit files
+    on this computer could change these settings, as it could any of your files.
   - Hyperliquid's own fees apply. Sells carry Hyperodds' 0.1% builder fee only if your account
     has approved it, for example by trading in the Hyperodds console. Buys never carry one.
   - Prediction markets are restricted in some countries. Make sure you're allowed to trade them
@@ -68,88 +72,100 @@ Before you turn it on:
 `;
 }
 
+/** A terminal session that ends every open question when the person presses Ctrl-D. */
+function prompter(io: SetupIo) {
+  const rl = createInterface({ input: io.input, output: io.output, terminal: false });
+  const closed = new AbortController();
+  rl.on("close", () => closed.abort());
+  const ask = (question: string) =>
+    closed.signal.aborted
+      ? Promise.resolve(null)
+      : rl.question(question, { signal: closed.signal }).catch(() => null);
+  return { ask, close: () => rl.close() };
+}
+
 export async function trading(command: string | undefined, io: SetupIo): Promise<number> {
   const say = (text = "") => io.output.write(`${text}\n`);
   const shown = withoutHome(io.file, homedir());
-  if (command === "status") return status(io, say);
-  if (command === "off") {
-    let wallet: string | null = null;
-    const key = readTradingKey(io.file);
-    if (key) wallet = signer(key).address;
-    if (!removeTrading(io.file)) {
-      say("Trading was already off on this computer.");
-      return 0;
-    }
-    say("Trading is off. This computer's API wallet key is deleted, so Hyperodds MCP can't place orders.");
-    say(
-      wallet
-        ? `To remove the API wallet from your Hyperliquid account as well, open ${API_WALLET_PAGE} and remove ${wallet}.`
-        : `To remove its API wallet from your Hyperliquid account as well, open ${API_WALLET_PAGE}.`,
-    );
+  if (command === "status") return status(io, say, shown);
+  if (command === "off") return off(io, say, shown);
+  if (command === undefined || command === "--help" || command === "-h") {
+    say(TRADING_USAGE);
     return 0;
   }
-  if (command !== "on") {
-    say(TRADING_USAGE);
-    return command === undefined || command === "--help" || command === "-h" ? 0 : 2;
-  }
+  if (command !== "on") throw new UsageError(`Unknown command trading ${command}.`);
   if (!io.interactive) {
     say(`Run \`${ON}\` in a terminal: it asks you to read the risks and type yes.`);
     return 2;
   }
-  let current: TradingSettings | null = null;
+  // Problems with the folder or a key others could read stop here, before any question, and a key
+  // that may have leaked is never kept or quietly replaced.
+  let earlier: EarlierSettings | null;
   try {
-    current = readTrading(io.file);
-  } catch {
-    // Settings that can't be used are set again below; a usable key in them is kept.
+    prepareFolder(dirname(io.file), "trading");
+    earlier = readEarlier(io.file);
+  } catch (error) {
+    say(withoutHome((error as Error).message, homedir()));
+    return 1;
   }
-  const rl = createInterface({ input: io.input, output: io.output, terminal: false });
+  const { ask, close } = prompter(io);
   try {
     say(risks(shown));
     const maxOrderUsd = await askLimit(
-      rl,
+      ask,
       say,
       "Most one buy may cost, in USDC",
-      current?.maxOrderUsd ?? DEFAULT_MAX_ORDER_USD,
+      earlier?.maxOrderUsd ?? DEFAULT_MAX_ORDER_USD,
     );
-    if (maxOrderUsd === null) return 1;
+    if (maxOrderUsd === null) return cancelled(say);
     let maxDayUsd: number | null = null;
     while (maxDayUsd === null) {
       const day = await askLimit(
-        rl,
+        ask,
         say,
         "Most all buys may cost in a day (UTC), in USDC",
-        Math.max(current?.maxDayUsd ?? DEFAULT_MAX_DAY_USD, maxOrderUsd),
+        Math.max(earlier?.maxDayUsd ?? DEFAULT_MAX_DAY_USD, maxOrderUsd),
       );
-      if (day === null) return 1;
+      if (day === null) return cancelled(say);
       if (day < maxOrderUsd)
         say(`The daily limit can't be below the limit for one buy, ${usd(maxOrderUsd)}.`);
       else maxDayUsd = day;
     }
     const confirmEach = await askYesNo(
-      rl,
+      ask,
+      say,
       "Confirm every order in your AI app before it's sent? Apps that can't ask won't be able to place orders.",
-      current?.confirmEach ?? true,
+      earlier?.confirmEach ?? true,
     );
-    if (confirmEach === null) return 1;
-    const typed = await rl.question("\nType yes to turn trading on: ").catch(() => null);
-    if (typed?.trim().toLowerCase() !== "yes") {
+    if (confirmEach === null) return cancelled(say);
+    const typed = await ask("\nType yes to turn trading on: ");
+    if (typed === null) return cancelled(say);
+    if (typed.trim().toLowerCase() !== "yes") {
       say("Trading stays as it was. Nothing was saved.");
       return 1;
     }
-    const kept = readTradingKey(io.file);
-    const key = kept ?? newTradingKey();
+    const key = earlier?.key ?? newTradingKey();
     writeTrading(io.file, { key, maxOrderUsd, maxDayUsd, confirmEach, now: io.now?.() ?? new Date() });
     const wallet = signer(key).address;
     say();
     say(
       `Trading is on: ${usd(maxOrderUsd)} at most a buy and ${usd(maxDayUsd)} a day, ${confirmEach ? "each order confirmed in your app" : "orders within your limits sent once you approve the tool call"}.`,
     );
-    const approved = await approvedBy(io.hl, wallet).catch(() => null);
-    if (approved) {
-      say(`Your API wallet ${wallet} is already approved for account ${approved}.`);
-    } else {
+    say(`Settings: ${shown}`);
+    let approved: string | null | undefined;
+    try {
+      approved = await approvedBy(io.hl, wallet);
+    } catch {
+      approved = undefined;
+    }
+    if (approved) say(`Your API wallet ${wallet} is approved for account ${approved}.`);
+    else {
       say();
-      say("One step left: approve this computer's API wallet on Hyperliquid.");
+      say(
+        approved === undefined
+          ? "Hyperliquid couldn't be reached to check the API wallet. If you haven't approved it yet:"
+          : "One step left: approve this computer's API wallet on Hyperliquid.",
+      );
       say();
       say(`  1. Open ${API_WALLET_PAGE} with the wallet you trade from.`);
       say("  2. Enter a name, such as hyperodds-mcp, and paste this address:");
@@ -161,15 +177,24 @@ export async function trading(command: string | undefined, io: SetupIo): Promise
     say("Restart your AI app so it lists the order tools.");
     return 0;
   } finally {
-    rl.close();
+    close();
   }
 }
 
-type Rl = ReturnType<typeof createInterface>;
+/** A trading command the CLI doesn't know: it prints the usage to stderr. */
+export class UsageError extends Error {}
 
-async function askLimit(rl: Rl, say: (t: string) => void, question: string, fallback: number) {
+function cancelled(say: (t?: string) => void): number {
+  say();
+  say("Stopped. Nothing was saved.");
+  return 1;
+}
+
+type Ask = (question: string) => Promise<string | null>;
+
+async function askLimit(ask: Ask, say: (t: string) => void, question: string, fallback: number) {
   for (;;) {
-    const answer = await rl.question(`${question} [${fallback}]: `).catch(() => null);
+    const answer = await ask(`${question} [${fallback}]: `);
     if (answer === null) return null;
     const text = answer.trim().replace(/^\$/, "").replace(/,/g, "");
     if (text === "") return fallback;
@@ -179,14 +204,15 @@ async function askLimit(rl: Rl, say: (t: string) => void, question: string, fall
   }
 }
 
-async function askYesNo(rl: Rl, question: string, fallback: boolean) {
+async function askYesNo(ask: Ask, say: (t: string) => void, question: string, fallback: boolean) {
   for (;;) {
-    const answer = await rl.question(`${question} [${fallback ? "Y/n" : "y/N"}]: `).catch(() => null);
+    const answer = await ask(`${question} [${fallback ? "Y/n" : "y/N"}]: `);
     if (answer === null) return null;
     const text = answer.trim().toLowerCase();
     if (text === "") return fallback;
     if (text === "y" || text === "yes") return true;
     if (text === "n" || text === "no") return false;
+    say("Answer y or n.");
   }
 }
 
@@ -200,25 +226,48 @@ async function approvedBy(hl: HlClient, wallet: string): Promise<string | null> 
   return typeof user === "string" ? user.toLowerCase() : null;
 }
 
-async function status(io: SetupIo, say: (t?: string) => void): Promise<number> {
+function off(io: SetupIo, say: (t?: string) => void, shown: string): number {
+  const found = describeTrading(io.file);
+  if (!removeTrading(io.file)) {
+    say(`Trading was already off on this computer: there is no ${shown}.`);
+    return 0;
+  }
+  say(`Trading is off. ${shown}, which held this computer's API wallet key, is deleted.`);
+  if (found && found.links > 1)
+    say(
+      "That file was a hard link, so the key also lives under another name on this computer. Delete that copy too.",
+    );
+  say(
+    found?.wallet
+      ? `To remove the API wallet from your Hyperliquid account as well, open ${API_WALLET_PAGE} and remove ${found.wallet}.`
+      : `To remove its API wallet from your Hyperliquid account as well, open ${API_WALLET_PAGE}.`,
+  );
+  return 0;
+}
+
+async function status(io: SetupIo, say: (t?: string) => void, shown: string): Promise<number> {
   let s: TradingSettings | null;
   try {
     s = readTrading(io.file);
   } catch (error) {
-    say((error as Error).message);
+    say(withoutHome((error as Error).message, homedir()));
     return 1;
   }
   if (!s) {
-    say(`Trading is off on this computer. \`${ON}\` turns it on.`);
+    say(`Trading is off on this computer: there is no ${shown}. \`${ON}\` turns it on.`);
     return 0;
   }
   const wallet = s.wallet.address;
-  const spent = new Spend(io.file).today(Date.now());
+  let spent: string;
+  try {
+    spent = usd(new Spend(io.file).today(Date.now()));
+  } catch (error) {
+    spent = `unknown (${withoutHome((error as Error).message, homedir())})`;
+  }
   say("Trading is on for this computer.");
+  say(`  Settings:     ${shown}`);
   say(`  API wallet:   ${wallet}`);
-  say(
-    `  Limits:       ${usd(s.maxOrderUsd)} a buy, ${usd(s.maxDayUsd)} a day (UTC); ${usd(spent)} of buys today`,
-  );
+  say(`  Limits:       ${usd(s.maxOrderUsd)} a buy, ${usd(s.maxDayUsd)} a day (UTC); ${spent} of buys today`);
   say(
     `  Confirmation: ${s.confirmEach ? "every order, in your AI app" : "none; orders within the limits go once the tool call is approved"}`,
   );
@@ -251,8 +300,9 @@ async function status(io: SetupIo, say: (t?: string) => void): Promise<number> {
     `  Account:      ${account}${mine?.name ? `, approved as ${JSON.stringify(String(mine.name))}` : ""}${until ? `${expired ? ", expired" : ", until"} ${until.toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}`,
   );
   say(
-    `  Builder fee:  ${Number(fee) >= BUILDER_FEE ? "Hyperodds' 0.1% on sells is approved" : "not approved, so sells carry no Hyperodds fee"}`,
+    `  Builder fee:  ${fee === null ? "couldn't ask Hyperliquid" : Number(fee) >= BUILDER_FEE ? "Hyperodds' 0.1% on sells is approved" : "not approved, so sells carry no Hyperodds fee"}`,
   );
-  if (expired) say(`\nThe approval has expired. Approve the API wallet again at ${API_WALLET_PAGE}.`);
+  if (expired)
+    say(`\nThe approval has expired. Approve the API wallet again at ${API_WALLET_PAGE}, or run \`${OFF}\`.`);
   return 0;
 }

@@ -47,8 +47,7 @@ describe("Claude Desktop extension", () => {
       req.on("end", () => {
         const body = JSON.parse(raw);
         if (body.id === undefined) return res.writeHead(202).end();
-        const result =
-          body.method === "tools/list" ? { tools: hosted } : { ua: req.headers["user-agent"] };
+        const result = body.method === "tools/list" ? { tools: hosted } : { ua: req.headers["user-agent"] };
         const answer =
           body.method === "tools/call" ? forecasts.answer(body) : { jsonrpc: "2.0", id: body.id, result };
         res.writeHead(200, { "content-type": "application/json" });

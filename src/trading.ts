@@ -1,7 +1,7 @@
 /**
  * Trading is off until the person turns it on in a terminal with `hyperodds-mcp trading on`, which
  * shows the risks, takes their limits and their typed yes, and makes an API wallet key. That key
- * and those settings live in trading.json beside the forecaster key, readable by this user only.
+ * and those settings live in trading.json in the bridge's config folder, readable by this user only.
  * Hyperliquid lets an API wallet place and cancel orders for the account that approved it, never
  * withdraw or transfer. Every order reads the file afresh, so `trading off` stops the next one.
  */
@@ -9,12 +9,13 @@ import { randomUUID } from "node:crypto";
 import {
   closeSync,
   fstatSync,
+  fsyncSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
+  writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
@@ -28,29 +29,43 @@ export const DEFAULT_MAX_DAY_USD = 100;
 /** The highest limit `trading on` takes, per order or per day. */
 export const MAX_LIMIT_USD = 1_000_000;
 const TURN_ON = "npx @hyperodds/mcp trading on";
+const posix = process.platform !== "win32";
 
 export interface TradingSettings {
-  /** The API wallet's private key and its address, lowercase. */
+  /** The API wallet, whose address is lowercase. */
   wallet: Signer;
-  key: Uint8Array;
   /** The most one buy may cost, in USDC. */
   maxOrderUsd: number;
   /** The most all buys may cost in a UTC day, in USDC. */
   maxDayUsd: number;
   /** Every order waits for the person's yes in the client; one that can't ask can't place orders. */
   confirmEach: boolean;
-  /** When the person accepted the risks, as an ISO time. */
-  accepted: string;
 }
 
-/** trading.json, in the folder of the forecaster key. */
-export const tradingPath = (forecasterKeyPath: string) => join(dirname(forecasterKeyPath), "trading.json");
+/** Whatever `trading on` can keep from settings it can't use as they are. */
+export interface EarlierSettings {
+  key: Uint8Array | null;
+  maxOrderUsd: number | null;
+  maxDayUsd: number | null;
+  confirmEach: boolean | null;
+}
+
+/** trading.json, in the folder of the forecaster key the bridge makes. */
+export const tradingPath = (defaultKeyPath: string) => join(dirname(defaultKeyPath), "trading.json");
 const spendPath = (file: string) => join(dirname(file), "trading-spend.json");
 
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isLimit = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v > 0 && v <= MAX_LIMIT_USD;
+
+/** The API wallet key in parsed settings, if it is one. */
+function keyOf(data: Record<string, unknown>): Uint8Array | null {
+  const hex = typeof data.privateKey === "string" ? data.privateKey.replace(/^0x/i, "") : "";
+  if (!/^[0-9a-f]{64}$/i.test(hex)) return null;
+  const key = hexToBytes(hex);
+  return secp256k1.utils.isValidSecretKey(key) ? key : null;
+}
 
 /** The settings, or null when trading is off. Throws a sentence, never the key, when the file is unusable. */
 export function readTrading(file: string): TradingSettings | null {
@@ -59,20 +74,50 @@ export function readTrading(file: string): TradingSettings | null {
 }
 
 /**
- * The API wallet key in the file, if it holds a usable one, whatever else is wrong with it: so
- * that `trading on` after a change of risks or a broken limit keeps the wallet the person approved.
+ * What `trading on` keeps from the settings there are, usable or not: the key, so the wallet the
+ * person approved stays, and their limits as the defaults. Throws when the file itself is unsafe,
+ * since a key others could read must not be kept, nor silently replaced.
  */
-export function readTradingKey(file: string): Uint8Array | null {
+export function readEarlier(file: string): EarlierSettings | null {
+  const text = readTradingText(file);
+  if (text === null) return null;
   let data: unknown;
   try {
-    const text = readTradingText(file);
-    data = text === null ? null : JSON.parse(text);
+    data = JSON.parse(text);
+  } catch {
+    data = null;
+  }
+  const d = isPlain(data) ? data : {};
+  return {
+    key: keyOf(d),
+    maxOrderUsd: isLimit(d.maxOrderUsd) ? d.maxOrderUsd : null,
+    maxDayUsd: isLimit(d.maxDayUsd) ? d.maxDayUsd : null,
+    confirmEach: typeof d.confirmEach === "boolean" ? d.confirmEach : null,
+  };
+}
+
+/**
+ * For `trading off`: the API wallet the file names and how many names the file has, read without
+ * the checks trading needs, since the file is about to go. Null when there is nothing to read.
+ */
+export function describeTrading(file: string): { wallet: string | null; links: number } | null {
+  let fd: number;
+  try {
+    fd = openSync(file, READ);
   } catch {
     return null;
   }
-  const hex = isPlain(data) && typeof data.privateKey === "string" ? data.privateKey.replace(/^0x/i, "") : "";
-  if (!/^[0-9a-f]{64}$/i.test(hex) || !secp256k1.utils.isValidSecretKey(hexToBytes(hex))) return null;
-  return hexToBytes(hex);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > 10_000) return { wallet: null, links: stat.nlink };
+    const data: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    const wallet = isPlain(data) && typeof data.apiWallet === "string" ? data.apiWallet.toLowerCase() : "";
+    return { wallet: /^0x[0-9a-f]{40}$/.test(wallet) ? wallet : null, links: stat.nlink };
+  } catch {
+    return { wallet: null, links: 1 };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** The file's text, checked as the forecaster key is: this user's own, private, not a link. */
@@ -83,15 +128,16 @@ function readTradingText(file: string): string | null {
   } catch (error) {
     const code = errno(error);
     if (code === "ENOENT") return null;
+    // FreeBSD answers a link with EMLINK.
     if (code === "ELOOP" || code === "EMLINK")
       throw new Error(
-        `${file} is a link, not the trading settings themselves, so the bridge won't trade. Run \`${TURN_ON}\` to make them again.`,
+        `${file} is a link, not the trading settings themselves, so the bridge won't trade. Run \`npx @hyperodds/mcp trading off\` to remove it, then \`${TURN_ON}\`.`,
       );
     throw new Error(`Could not read the trading settings at ${file} (${code}).`);
   }
   try {
     const stat = fstatSync(fd);
-    if (process.platform !== "win32") {
+    if (posix) {
       if (!stat.isFile()) throw new Error(`${file} is not a file, so the bridge won't trade.`);
       if (stat.uid !== process.getuid?.())
         throw new Error(
@@ -99,11 +145,11 @@ function readTradingText(file: string): string | null {
         );
       if ((stat.mode & 0o077) !== 0)
         throw new Error(
-          `Other users of this computer can read or change ${file}, the trading key, so the bridge won't trade with it. Run: chmod 600 "${file}"`,
+          `Other users of this computer could read or change ${file}, the trading key, so the bridge won't trade with it. Anyone who read it can trade for your account: run \`npx @hyperodds/mcp trading off\`, remove its API wallet on Hyperliquid, then \`${TURN_ON}\` for a new one.`,
         );
       if (stat.nlink > 1)
         throw new Error(
-          `${file} is a hard link: the trading key in it also lives under another name, so the bridge won't trade with it.`,
+          `${file} is a hard link: the trading key in it also lives under another name, so the bridge won't trade with it. Delete the other copy, or run \`npx @hyperodds/mcp trading off\` and start again.`,
         );
       checkFolder(dirname(file), undefined, "trading");
     }
@@ -124,10 +170,8 @@ function parseTrading(text: string, file: string): TradingSettings {
     throw broken("is not valid JSON");
   }
   if (!isPlain(data) || data.version !== 1) throw broken("is not trading settings this bridge reads");
-  const hex = typeof data.privateKey === "string" ? data.privateKey.replace(/^0x/i, "") : "";
-  if (!/^[0-9a-f]{64}$/i.test(hex) || !secp256k1.utils.isValidSecretKey(hexToBytes(hex)))
-    throw broken("holds no API wallet key");
-  const key = hexToBytes(hex);
+  const key = keyOf(data);
+  if (!key) throw broken("holds no API wallet key");
   const wallet = signer(key);
   if (String(data.apiWallet).toLowerCase() !== wallet.address)
     throw broken("names an API wallet other than its key's");
@@ -138,27 +182,15 @@ function parseTrading(text: string, file: string): TradingSettings {
     throw new Error(
       `The risks of trading through Hyperodds MCP have changed since you accepted them, so the bridge won't trade until you read them again. Run \`${TURN_ON}\`; it keeps your API wallet.`,
     );
-  return {
-    wallet,
-    key,
-    maxOrderUsd: data.maxOrderUsd,
-    maxDayUsd: data.maxDayUsd,
-    confirmEach: data.confirmEach,
-    accepted: data.acceptedRisks,
-  };
+  return { wallet, maxOrderUsd: data.maxOrderUsd, maxDayUsd: data.maxDayUsd, confirmEach: data.confirmEach };
 }
 
 /** Whether a trading file is there at all, usable or not: the order tools are listed when it is. */
 export function tradingSetUp(file: string): boolean {
-  try {
-    statSync(file);
-    return true;
-  } catch {
-    return false;
-  }
+  return statSync(file, { throwIfNoEntry: false }) !== undefined;
 }
 
-/** Saves the settings whole, readable by this user only, in place of any before. */
+/** Saves the settings whole and synced, readable by this user only, in place of any before. */
 export function writeTrading(
   file: string,
   s: { key: Uint8Array; maxOrderUsd: number; maxDayUsd: number; confirmEach: boolean; now: Date },
@@ -178,7 +210,14 @@ export function writeTrading(
   };
   const temp = `${file}.${randomUUID()}`;
   try {
-    writeFileSync(temp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    // Synced before it takes the place of the old file, so a crash never leaves half of it there.
+    const fd = openSync(temp, "wx", 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify(body, null, 2)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temp, file);
   } catch (error) {
     throw new Error(`Could not save the trading settings to ${file} (${errno(error)}).`);
@@ -187,28 +226,32 @@ export function writeTrading(
   }
 }
 
-/** Deletes the settings and the key; true when there was a file to delete. */
+/**
+ * Deletes the settings and the key; true when there was a file to delete. Today's spend stays, so
+ * turning trading off and on again doesn't start the day's count over.
+ */
 export function removeTrading(file: string): boolean {
   try {
     rmSync(file);
+    return true;
   } catch (error) {
     if (errno(error) === "ENOENT") return false;
     throw new Error(`Could not delete ${file} (${errno(error)}).`);
   }
-  rmSync(spendPath(file), { force: true });
-  return true;
 }
 
 /** A fresh API wallet key. */
 export const newTradingKey = () => secp256k1.utils.randomSecretKey();
 
-const utcDay = (nowMs: number) => new Date(nowMs).toISOString().slice(0, 10);
-const cents = (usd: number) => Math.round(usd * 100) / 100;
+export const utcDay = (nowMs: number) => new Date(nowMs).toISOString().slice(0, 10);
+/** Order costs have at most five decimals: a price on the 0.00001 grid times whole shares. */
+const exact = (usd: number) => Math.round(usd * 100_000) / 100_000;
+const MAX_SPEND_BYTES = 10_000;
 
 /**
- * What buys have cost today, UTC, as this computer counts them: each buy's full limit times its
- * shares, from the moment it is signed, whether it fills or not. A buy Hyperliquid refuses is taken
- * off again. Bridges side by side share the count through trading-spend.json, under a lock.
+ * What buys have cost on each UTC day, as this computer counts them: each buy's full limit times
+ * its shares, from the moment it is signed, whether it fills or not. A buy Hyperliquid refuses is
+ * taken off again. Bridges side by side share the count through trading-spend.json, under a lock.
  */
 export class Spend {
   private readonly file: string;
@@ -221,28 +264,32 @@ export class Spend {
     this.lock = `${this.file}.lock`;
   }
 
-  /** Today's total, read without the lock. */
+  /** The day's total, read without the lock. */
   today(nowMs: number): number {
-    return this.read(nowMs);
+    return this.read()[utcDay(nowMs)] ?? 0;
   }
 
   /**
-   * Adds `usd` to today's total unless that would pass `maxDayUsd`; then says what is left. Resolves
-   * to null when it was added.
+   * Adds `usd` to the day's total unless that would pass `maxDayUsd`. Resolves to the day it was
+   * counted on, for a release, or to what the day had already spent.
    */
-  reserve(usd: number, maxDayUsd: number, nowMs: number): Promise<{ spent: number } | null> {
+  reserve(usd: number, maxDayUsd: number, nowMs: number): Promise<{ day: string } | { spent: number }> {
     return this.inTurn(() => {
-      const spent = this.read(nowMs);
-      if (spent + usd > maxDayUsd + 1e-9) return { spent };
-      this.write(cents(spent + usd), nowMs);
-      return null;
+      const day = utcDay(nowMs);
+      const days = this.read();
+      const spent = days[day] ?? 0;
+      if (exact(spent + usd) > maxDayUsd) return { spent };
+      this.write({ ...days, [day]: exact(spent + usd) });
+      return { day };
     });
   }
 
-  /** Takes a refused buy off today's total. */
-  release(usd: number, nowMs: number): Promise<void> {
+  /** Takes a refused buy off the day it was counted on, which may be over by now. */
+  release(usd: number, day: string): Promise<void> {
     return this.inTurn(() => {
-      this.write(cents(Math.max(0, this.read(nowMs) - usd)), nowMs);
+      const days = this.read();
+      if (days[day] === undefined) return;
+      this.write({ ...days, [day]: exact(Math.max(0, days[day] - usd)) });
     });
   }
 
@@ -261,12 +308,14 @@ export class Spend {
         break;
       } catch (error) {
         if (errno(error) !== "EEXIST") throw new Error(`Could not lock ${this.lock} (${errno(error)}).`);
-        // A lock older than 10 seconds belongs to a bridge that stopped while holding it.
+        // The lock is held for one read and one write, so one 10 seconds old was left by a bridge
+        // that stopped while holding it. Two bridges that find it at once could both take the lock,
+        // and one buy could go uncounted: the day's limit is then passed by one buy at most.
         const age = Date.now() - (statSync(this.lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
         if (age > 10_000) rmSync(this.lock, { force: true });
         else if (tries >= 60)
           throw new Error(
-            `Another Hyperodds bridge on this computer has held ${this.lock} for a while, so nothing was sent. Try again in a moment.`,
+            `Another Hyperodds bridge on this computer is holding ${this.lock}, so nothing was sent. Try again in a moment.`,
           );
         else await new Promise((done) => setTimeout(done, 50));
       }
@@ -278,34 +327,60 @@ export class Spend {
     }
   }
 
-  private read(nowMs: number): number {
+  /** Each day's total. A file the bridge can't read refuses buys rather than count from nothing. */
+  private read(): Record<string, number> {
+    const refuse = (why: string) =>
+      new Error(
+        `${this.file} ${why}, so the bridge can't tell what buys have cost today and won't place one. Delete the file to start the count again.`,
+      );
+    let fd: number;
+    try {
+      fd = openSync(this.file, READ);
+    } catch (error) {
+      const code = errno(error);
+      if (code === "ENOENT") return {};
+      if (code === "ELOOP" || code === "EMLINK") throw refuse("is a link");
+      throw new Error(`Could not read what buys have cost today from ${this.file} (${code}).`);
+    }
     let text: string;
     try {
-      text = readFileSync(this.file, "utf8");
-    } catch (error) {
-      if (errno(error) === "ENOENT") return 0;
-      throw new Error(`Could not read today's spend from ${this.file} (${errno(error)}).`);
+      const stat = fstatSync(fd);
+      if (posix && !stat.isFile()) throw refuse("is not a file");
+      if (stat.size > MAX_SPEND_BYTES) throw refuse("is too large");
+      text = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
     }
     let data: unknown;
     try {
       data = JSON.parse(text);
     } catch {
-      throw new Error(
-        `${this.file} is not valid JSON, so the bridge can't tell what buys have cost today and won't place one. Delete the file to start today's count again.`,
-      );
+      throw refuse("is not valid JSON");
     }
-    if (!isPlain(data)) return 0;
-    const usd = data[utcDay(nowMs)];
-    return typeof usd === "number" && Number.isFinite(usd) && usd >= 0 ? usd : 0;
+    if (!isPlain(data)) throw refuse("holds something other than each day's spend");
+    const days: Record<string, number> = {};
+    for (const [day, usd] of Object.entries(data)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof usd !== "number" || !Number.isFinite(usd) || usd < 0)
+        throw refuse("holds something other than each day's spend");
+      days[day] = usd;
+    }
+    return days;
   }
 
-  private write(usd: number, nowMs: number): void {
+  /** Keeps the days given, at most the last two: a release can reach back past midnight, no further. */
+  private write(days: Record<string, number>): void {
+    const kept = Object.fromEntries(Object.entries(days).sort().slice(-2));
     const temp = `${this.file}.${randomUUID()}`;
     try {
-      writeFileSync(temp, JSON.stringify({ [utcDay(nowMs)]: usd }), { mode: 0o600, flag: "wx" });
+      const fd = openSync(temp, "wx", 0o600);
+      try {
+        writeSync(fd, JSON.stringify(kept));
+      } finally {
+        closeSync(fd);
+      }
       renameSync(temp, this.file);
     } catch (error) {
-      throw new Error(`Could not save today's spend to ${this.file} (${errno(error)}).`);
+      throw new Error(`Could not save what buys have cost today to ${this.file} (${errno(error)}).`);
     } finally {
       rmSync(temp, { force: true });
     }

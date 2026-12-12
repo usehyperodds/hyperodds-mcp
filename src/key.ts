@@ -132,8 +132,9 @@ function checkLinks(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void 
 }
 
 /** Anyone who owns or can write to the key's folder could put a key of their own in its place. */
-export function checkFolder(dir: string, fix: Fixes = MADE, holds: Holds = "key"): void {
+export function checkFolder(dir: string, fixes?: Fixes, holds: Holds = "key"): void {
   if (!posix) return;
+  const fix = fixes ?? (holds === "key" ? MADE : TIMES);
   checkLinks(dir, fix, holds);
   const stat = statSync(dir);
   if (stat.uid !== process.getuid?.())

@@ -41,7 +41,6 @@ export const sideAsset = (outcome: number, side: Side) => OUTCOME_ASSET_OFFSET +
 /** The coin name of one side's book, trades and orders: "#" and its side id. */
 export const bookCoin = (outcome: number, side: Side) => `#${sideId(outcome, side)}`;
 /** A side's coin name in spot balances: "+" and its side id. */
-export const heldCoin = (outcome: number, side: Side) => `+${sideId(outcome, side)}`;
 
 /** The outcome and side of a "#" or "+" coin name, or null for any other coin. */
 export function parseCoin(coin: string): { outcome: number; side: Side } | null {
@@ -50,6 +49,28 @@ export function parseCoin(coin: string): { outcome: number; side: Side } | null 
   const id = Number(m[1]);
   if (id % 10 > 1) return null;
   return { outcome: Math.floor(id / 10), side: (id % 10) as Side };
+}
+
+/**
+ * A listed outcome's side names as Hyperliquid shows them: "template:" dropped and each {key} filled
+ * from the outcome's description ("key:value|key:value"). Null when a name can't be filled in.
+ */
+export function sideNames(spec: unknown): [string, string] | null {
+  if (typeof spec !== "object" || spec === null) return null;
+  const { sideSpecs, description } = spec as { sideSpecs?: unknown; description?: unknown };
+  if (!Array.isArray(sideSpecs) || sideSpecs.length !== 2) return null;
+  const values = new Map(
+    (typeof description === "string" ? description.split("|") : []).map((pair) => {
+      const at = pair.indexOf(":");
+      return [pair.slice(0, at), pair.slice(at + 1)] as const;
+    }),
+  );
+  const names = sideSpecs.map((side) => {
+    const raw = typeof side?.name === "string" ? side.name.replace(/^template:/, "") : "";
+    const filled = raw.replace(/\{(\w+)\}/g, (_: string, key: string) => values.get(key) ?? "\0");
+    return filled && !filled.includes("\0") ? filled : null;
+  });
+  return names[0] && names[1] ? [names[0], names[1]] : null;
 }
 
 export interface OrderWire {
@@ -239,9 +260,13 @@ export class HlClient {
     return this.post("info", body, signal, timeoutMs);
   }
 
-  /** Posts a signed action. Its answer, parsed; HlFailure with `landed` when it may have gone through. */
-  exchange(signed: SignedAction, signal?: AbortSignal): Promise<unknown> {
-    return this.post("exchange", { ...signed, vaultAddress: null }, signal, this.timeoutMs);
+  /**
+   * Posts a signed action, with no way to call it off: once it may have reached Hyperliquid, its
+   * answer is what tells the person whether it went through. Its answer, parsed; HlFailure with
+   * `landed` when it may have gone through without one.
+   */
+  exchange(signed: SignedAction, timeoutMs = this.timeoutMs): Promise<unknown> {
+    return this.post("exchange", { ...signed, vaultAddress: null }, undefined, timeoutMs);
   }
 
   private async post(
@@ -269,12 +294,14 @@ export class HlClient {
       throw new HlFailure(`Hyperliquid's API ${why}.`, write);
     }
     if (res.status >= 300) {
-      await res.body?.cancel();
-      // 429 and the other 4xx are refusals; a 5xx may come after the action was taken.
+      // 429 and the other 4xx are refusals, often with Hyperliquid's reason as plain text; a 5xx may
+      // come after the action was taken.
+      const said = res.status < 500 ? await bounded(res, 2_000).catch(() => "") : "";
+      if (res.status >= 500) await res.body?.cancel();
       const why =
         res.status === 429
           ? "is limiting requests from this computer. Try again in a minute."
-          : `replied HTTP ${res.status}.`;
+          : `replied HTTP ${res.status}${said.trim() ? `: ${JSON.stringify(hlWords(said))}` : ""}.`;
       throw new HlFailure(`Hyperliquid's API ${why}`, write && res.status >= 500);
     }
     let raw: string;
@@ -287,9 +314,10 @@ export class HlClient {
     try {
       return JSON.parse(raw);
     } catch {
-      // Hyperliquid answers some refusals of an action as plain text.
-      if (write && raw.trim()) return { status: "err", response: raw.trim() };
-      throw new HlFailure("Hyperliquid's API sent an answer that is not JSON.", write);
+      throw new HlFailure(
+        `Hyperliquid's API sent an answer that is not JSON${raw.trim() ? `: ${JSON.stringify(hlWords(raw))}` : ""}.`,
+        write,
+      );
     }
   }
 }
@@ -300,12 +328,12 @@ function causeOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function bounded(res: Response): Promise<string> {
+async function bounded(res: Response, max = MAX_BYTES): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
     size += chunk.byteLength;
-    if (size > MAX_BYTES) throw new Error("over 8,000,000 bytes");
+    if (size > max) throw new Error(`over ${max.toLocaleString("en-US")} bytes`);
     chunks.push(chunk);
   }
   return new TextDecoder().decode(concatBytes(...chunks));

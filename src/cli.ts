@@ -7,7 +7,7 @@ import { HlClient } from "./hyperliquid.js";
 import { envKeyProblem, keyPath, keyProblem, takeKey } from "./key.js";
 import { Lines } from "./lines.js";
 import { proxyNote } from "./proxy.js";
-import { TRADING_USAGE, trading } from "./setup.js";
+import { TRADING_USAGE, trading, UsageError } from "./setup.js";
 import { tradingPath } from "./trading.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
@@ -68,7 +68,9 @@ if (arg === "trading") {
     hl: new HlClient({ userAgent: `hyperodds-mcp/${version} node/${process.versions.node}` }),
   }).catch((error: Error) => {
     console.error(`hyperodds-mcp: ${withoutHome(error.message, homedir())}`);
-    return 1;
+    if (!(error instanceof UsageError)) return 1;
+    console.error(`\n${TRADING_USAGE}`);
+    return 2;
   });
   process.exit(code);
 }
@@ -157,8 +159,16 @@ if (keyFault)
 // The client went away: nothing is left to answer.
 process.stdout.on("error", () => process.exit(0));
 const write = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
-// Links to market pages, which the trading tools give whether or not forecasts are signed here.
-const pages = site ?? (target.hostname === "api.usehyperodds.com" ? "https://usehyperodds.com/" : undefined);
+// Market pages, which the trading tools link whether or not forecasts are signed here: on the site
+// HYPERODDS_SITE_URL names when the bridge can use it, none when it can't, else on Hyperodds' own.
+const siteSetting = process.env.HYPERODDS_SITE_URL;
+const pages = siteSetting
+  ? urlProblem("HYPERODDS_SITE_URL", siteSetting, "site")
+    ? undefined
+    : new URL(siteSetting).href
+  : target.hostname === "api.usehyperodds.com"
+    ? "https://usehyperodds.com/"
+    : undefined;
 const bridge = new Bridge({
   trading: { file: tradingPath(keyPath()), siteUrl: pages },
   url: target.href,

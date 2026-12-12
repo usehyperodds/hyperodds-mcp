@@ -31,7 +31,7 @@ import {
 import { HlClient } from "./hyperliquid.js";
 import { FIX_SETTING, type KeySource, openKey, type Signer } from "./key.js";
 import { count, duration, SignedTimes } from "./times.js";
-import { LOCAL_TOOLS, Trader } from "./trader.js";
+import { type Call, type Decision, LOCAL_TOOLS, Trader } from "./trader.js";
 
 type Id = string | number;
 type Json = Record<string, unknown>;
@@ -60,19 +60,6 @@ interface Message {
  */
 type Resent = "lost" | "refused" | false;
 type Sent = { answer: Message | null } | { refused: string } | { lost: string; resent: Resent };
-
-/**
- * The person's answer to a confirmation, none before too little of the call's time was left, the
- * client gone before one came, or too little time left of the call to send the forecasts.
- */
-type Decision = "accepted" | "declined" | "unanswered" | "closed" | "late";
-
-/** A request from the client being answered: cancelled through its signal, due by its deadline. */
-interface Call {
-  signal: AbortSignal;
-  /** On the bridge's clock. */
-  deadline: number;
-}
 
 export interface BridgeOptions {
   url: string;
@@ -359,6 +346,7 @@ export class Bridge {
         canConfirm: () => this.confirms,
         confirm: (message, call) => this.askConfirmation(message, call),
         left: (by) => this.left(by),
+        closed: () => this.ended,
         now: opts.now,
         log: opts.log,
         siteUrl: opts.trading.siteUrl ?? opts.siteUrl,
@@ -502,10 +490,13 @@ export class Bridge {
     const response = await this.send(msg, id, call);
     if (msg.method === "tools/list" && response) {
       annotate(response, keys !== undefined);
-      // After the last page of Hyperodds' tools.
+      // After the last page of Hyperodds' tools, in place of any of the same name.
       const result = response.result as { tools?: unknown; nextCursor?: unknown } | undefined;
-      if (this.trader && Array.isArray(result?.tools) && result.nextCursor === undefined)
-        result.tools.push(...this.trader.tools());
+      if (this.trader && Array.isArray(result?.tools) && typeof result.nextCursor !== "string")
+        result.tools = [
+          ...result.tools.filter((t) => !LOCAL_TOOLS.has((t as { name?: unknown })?.name as string)),
+          ...this.trader.tools(),
+        ];
     }
     return response;
   }
@@ -513,9 +504,13 @@ export class Bridge {
   /** One of the bridge's own Hyperliquid tools, answered here. */
   private async local(id: Id, name: string, args: unknown, call: Call): Promise<Message> {
     const answer = await this.trader!.call(name, args, call);
-    const text = withoutHome(answer.text, this.opts.home ?? homedir());
-    const result: Json = { content: [{ type: "text", text }] };
-    if (answer.data) result.structuredContent = answer.data;
+    const home = this.opts.home ?? homedir();
+    const result: Json = { content: [{ type: "text", text: withoutHome(answer.text, home) }] };
+    // As Hyperodds' tools do: the data also as text, for clients that read only the text.
+    if (answer.data) {
+      result.structuredContent = answer.data;
+      (result.content as Json[]).push({ type: "text", text: JSON.stringify(answer.data) });
+    }
     if (answer.isError) result.isError = true;
     return { jsonrpc: "2.0", id, result };
   }

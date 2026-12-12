@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { after, describe, test } from "node:test";
 import { hexToBytes } from "@noble/hashes/utils.js";
@@ -37,7 +37,7 @@ function folder() {
   return join(root, "hyperodds");
 }
 
-const KEY = hexToBytes("2b".repeat(31) + "3c");
+const KEY = hexToBytes(`${"2b".repeat(31)}3c`);
 const WALLET = signer(KEY).address;
 const ACCOUNT = "0x1234567890abcdef1234567890abcdef12345678";
 const NOW = Date.UTC(2026, 11, 12, 21, 0, 0);
@@ -86,12 +86,25 @@ function fakeHl(o = {}) {
           return o.spot ?? { balances: [] };
         case "allMids":
           return o.mids ?? {};
+        case "outcomeMeta":
+          return (
+            o.meta ?? {
+              outcomes: [
+                {
+                  outcome: 5,
+                  description: "",
+                  sideSpecs: [{ name: "template:Yes" }, { name: "template:No" }],
+                },
+              ],
+            }
+          );
         default:
           throw new Error(`unexpected info ${body.type}`);
       }
     },
-    async exchange(signed) {
+    async exchange(signed, timeoutMs) {
       calls.exchange.push(signed);
+      calls.timeouts = [...(calls.timeouts ?? []), timeoutMs];
       if (typeof o.exchange === "function") return o.exchange(signed);
       return o.exchange ?? RESTING;
     },
@@ -122,11 +135,13 @@ function trader(file, hl, o = {}) {
       return o.decision ?? "accepted";
     },
     left: () => o.left ?? 50_000,
+    closed: () => o.closed ?? false,
     now: () => NOW,
     log: (l) => logs.push(l),
     siteUrl: "https://site.test/",
   });
-  const call = (name, args) => t.call(name, args, { signal: new AbortController().signal, deadline: 55_000 });
+  const call = (name, args, signal = new AbortController().signal) =>
+    t.call(name, args, { signal, deadline: 55_000 });
   return { t, call, asked, logs };
 }
 
@@ -199,7 +214,7 @@ describe("trading settings", () => {
   test("others able to read them stop trading", { skip: process.platform === "win32" }, () => {
     const file = setUp();
     chmodSync(file, 0o644);
-    assert.throws(() => readTrading(file), /Other users of this computer can read or change/);
+    assert.throws(() => readTrading(file), /Other users of this computer could read or change/);
   });
 
   test("an edited key, limits or an old acceptance stop trading", () => {
@@ -218,13 +233,33 @@ describe("trading settings", () => {
     const file = setUp();
     const a = new Spend(file);
     const b = new Spend(file);
-    assert.equal(await a.reserve(60, 100, NOW), null);
+    assert.deepEqual(await a.reserve(60, 100, NOW), { day: "2026-12-12" });
     assert.deepEqual(await b.reserve(50, 100, NOW), { spent: 60 });
-    assert.equal(await b.reserve(40, 100, NOW), null);
-    await a.release(40, NOW);
+    assert.deepEqual(await b.reserve(40, 100, NOW), { day: "2026-12-12" });
+    await a.release(40, "2026-12-12");
     assert.equal(b.today(NOW), 60);
-    // A new UTC day starts again from nothing.
-    assert.equal(a.today(NOW + 86_400_000), 0);
+    // Costs count to the 0.00001 they can have, so a limit isn't passed by rounding.
+    assert.deepEqual(await a.reserve(40.00001, 100, NOW), { spent: 60 });
+    // A new UTC day starts again from nothing, and a refund reaches back to the day it was counted.
+    const tomorrow = NOW + 86_400_000;
+    assert.equal(a.today(tomorrow), 0);
+    assert.deepEqual(await a.reserve(10, 100, tomorrow), { day: "2026-12-13" });
+    await a.release(60, "2026-12-12");
+    assert.equal(a.today(NOW), 0);
+    assert.equal(a.today(tomorrow), 10);
+  });
+
+  test("a spend file the bridge can't read refuses buys instead of counting from nothing", async () => {
+    const file = setUp();
+    const spend = join(dirname(file), "trading-spend.json");
+    for (const bad of ["[1]", '{"2026-12-12":"60"}', "{"]) {
+      writeFileSync(spend, bad, { mode: 0o600 });
+      assert.throws(() => new Spend(file).today(NOW), /can't tell what buys have cost today/);
+      const hl = fakeHl();
+      const answer = await trader(file, hl).call("hl_order", BUY);
+      assert.match(answer.text, /^Nothing was sent\. .*trading-spend\.json/);
+      assert.equal(hl.calls.exchange.length, 0);
+    }
   });
 });
 
@@ -258,10 +293,8 @@ describe("hl_order", () => {
     assert.equal(answer.data.account, ACCOUNT);
     assert.equal(asked.length, 1);
     assert.match(asked[0], new RegExp(`for account ${ACCOUNT}`));
-    assert.match(
-      asked[0],
-      /Buy 50 shares of "Yes" in "BTC above 100k at noon" \(outcome 5\) at up to \$0.42 each/,
-    );
+    assert.match(asked[0], /\nBuy 50 shares of side 0, "Yes", at up to \$0.42 each, good till cancelled\.\n/);
+    assert.match(asked[0], /\nMarket: "BTC above 100k at noon", outcome 5\.\n/);
     assert.match(asked[0], /Most it can cost: \$21.00/);
     assert.match(asked[0], /fair line for "Yes": 0.4500/);
     const [sent] = hl.calls.exchange;
@@ -320,6 +353,13 @@ describe("hl_order", () => {
     }
   });
 
+  test("a person who chose no confirmations isn't asked, even by an app that can ask", async () => {
+    const hl = fakeHl();
+    const { call, asked } = trader(setUp({ confirmEach: false }), hl);
+    assert.equal((await call("hl_order", BUY)).data.status, "resting");
+    assert.equal(asked.length, 0);
+  });
+
   test("an app that can't ask places orders only when the person chose that", async () => {
     let hl = fakeHl();
     const refused = await trader(setUp(), hl, { canConfirm: false }).call("hl_order", BUY);
@@ -339,6 +379,81 @@ describe("hl_order", () => {
     const answer = await trader(file, hl, { onConfirm: () => rmSync(file) }).call("hl_order", BUY);
     assert.match(answer.text, /trading is off/);
     assert.equal(hl.calls.exchange.length, 0);
+  });
+
+  test("the confirmation shows Hyperliquid's side names, clean, and refuses when Hyperodds disagrees", async () => {
+    const meta = (sideSpecs, description = "") => ({ outcomes: [{ outcome: 5, description, sideSpecs }] });
+    let hl = fakeHl({
+      meta: meta(
+        [{ name: "template:{shortNameA}" }, { name: "template:{shortNameB}" }],
+        "shortNameA:WAS|shortNameB:HOU",
+      ),
+    });
+    let run = trader(setUp(), hl, {
+      fair: { ...FAIR, outcome: 5, title: "Commanders\u202e at Texans\nYes", sides: ["WAS", "HOU"] },
+    });
+    await run.call("hl_order", BUY);
+    assert.match(run.asked[0], /of side 0, "WAS"/);
+    assert.match(run.asked[0], /Market: "Commanders at Texans Yes", outcome 5/);
+    hl = fakeHl();
+    run = trader(setUp(), hl, { fair: { ...FAIR, outcome: 5, sides: ["No", "Yes"] } });
+    let answer = await run.call("hl_order", BUY);
+    assert.match(
+      answer.text,
+      /names the sides of outcome 5 \["Yes","No"\] and Hyperodds names them \["No","Yes"\]/,
+    );
+    assert.equal(hl.calls.exchange.length, 0);
+    hl = fakeHl();
+    answer = await trader(setUp(), hl, { fair: { ...FAIR, outcome: 6 } }).call("hl_order", BUY);
+    assert.match(answer.text, /doesn't name a market with outcome 5/);
+    hl = fakeHl({ meta: { outcomes: [] } });
+    answer = await trader(setUp(), hl).call("hl_order", BUY);
+    assert.match(answer.text, /Hyperliquid lists no outcome 5/);
+    assert.equal(hl.calls.exchange.length, 0);
+  });
+
+  test("a cancelled call still sees a signed order through and logs it", async () => {
+    const file = setUp();
+    const stop = new AbortController();
+    const hl = fakeHl({
+      exchange: () => {
+        stop.abort();
+        return RESTING;
+      },
+    });
+    const { t, logs } = trader(file, hl);
+    const answer = await t.call("hl_order", BUY, { signal: stop.signal, deadline: 55_000 });
+    assert.equal(answer.data.status, "resting");
+    assert.match(
+      logs.at(-1),
+      /^Order 0x[0-9a-f]{32} \(buy 50 of #50 at 0.42, Gtc, for 0x1234.*\): resting, order 77\.$/,
+    );
+    assert.equal(new Spend(file).today(NOW), 21);
+  });
+
+  test("an order cancelled or late before signing gives its place back", async () => {
+    let file = setUp();
+    const stop = new AbortController();
+    let hl = fakeHl();
+    const { t } = trader(file, hl, { onConfirm: () => stop.abort() });
+    await assert.rejects(t.call("hl_order", BUY, { signal: stop.signal, deadline: 55_000 }));
+    assert.equal(new Spend(file).today(NOW), 0);
+    file = setUp();
+    hl = fakeHl();
+    const answer = await trader(file, hl, { left: 9_000 }).call("hl_order", BUY);
+    assert.match(answer.text, /too little was left/);
+    assert.equal(new Spend(file).today(NOW), 0);
+    assert.equal(hl.calls.exchange.length, 0);
+    hl = fakeHl();
+    const closed = await trader(setUp(), hl, { closed: true }).call("hl_order", BUY);
+    assert.match(closed.text, /app closed the connection/);
+    assert.equal(hl.calls.exchange.length, 0);
+  });
+
+  test("the send leaves time in the call for a lookup", async () => {
+    const hl = fakeHl();
+    await trader(setUp(), hl, { left: 12_000 }).call("hl_order", BUY);
+    assert.deepEqual(hl.calls.timeouts, [8_000]);
   });
 
   test("an API wallet no account approved, or an expired one, sends nothing", async () => {
@@ -416,9 +531,18 @@ describe("hl_order", () => {
       status: { status: "order", order: { order: { oid: 12 }, status: "open" } },
     });
     let answer = await trader(setUp(), hl).call("hl_order", BUY);
-    assert.match(answer.text, /Hyperliquid has it as "open": order 12. Don't place it again./);
+    assert.match(answer.text, /Hyperliquid has it as "open": order 12\. Don't place it again\./);
     assert.equal(hl.calls.exchange.length, 1);
-    const file = setUp();
+    // One Hyperliquid rejected is a refusal, and gives its place back.
+    let file = setUp();
+    hl = fakeHl({
+      exchange: lost,
+      status: { status: "order", order: { order: { oid: 13 }, status: "tickRejected" } },
+    });
+    answer = await trader(file, hl).call("hl_order", BUY);
+    assert.match(answer.text, /^Nothing was placed\..*rejected it \("tickRejected"\)/);
+    assert.equal(new Spend(file).today(NOW), 0);
+    file = setUp();
     hl = fakeHl({ exchange: lost });
     answer = await trader(file, hl).call("hl_order", BUY);
     assert.match(answer.text, /may still reach Hyperliquid until .*Z, when its deadline passes/);
@@ -540,7 +664,12 @@ describe("the bridge", () => {
       fetch: async (_url, init) => {
         const body = JSON.parse(init.body);
         return new Response(
-          JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "odds_fair" }] } }),
+          // A server that lists a tool of the bridge's own, and a null cursor on its last page.
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { tools: [{ name: "odds_fair" }, { name: "hl_account" }], nextCursor: null },
+          }),
           {
             headers: { "content-type": "application/json" },
           },
@@ -563,6 +692,7 @@ describe("the bridge", () => {
       ["odds_fair", "hl_account", "hl_order", "hl_cancel"],
     );
     assert.equal(byId.get(2).result.structuredContent.account, ACCOUNT);
+    assert.deepEqual(JSON.parse(byId.get(2).result.content[1].text), byId.get(2).result.structuredContent);
     assert.ok(hlCalls.every((c) => c.url.startsWith("https://hl.test/info")));
   });
 });
@@ -602,7 +732,47 @@ describe("trading on, status and off", () => {
     const kept = readTrading(file);
     assert.equal(kept.wallet.address, s.wallet.address);
     assert.equal(kept.confirmEach, false);
-    assert.match(again.text(), /already approved for account/);
+    assert.match(again.text(), /is approved for account/);
+  });
+
+  test("on stops at a key others could read, without replacing it", {
+    skip: process.platform === "win32",
+  }, async () => {
+    const file = setUp();
+    chmodSync(file, 0o644);
+    const io = terminal(["", "", "", "yes"]);
+    assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 1);
+    assert.match(io.text(), /could read or change .*trading off/);
+    assert.doesNotMatch(io.text(), /real orders/);
+    chmodSync(file, 0o600);
+    assert.equal(readTrading(file).wallet.address, WALLET);
+  });
+
+  test("on keeps a usable key and the old limits from settings it can't use", async () => {
+    const file = setUp({ maxOrderUsd: 40, maxDayUsd: 90 });
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...data, risksVersion: 0 }), { mode: 0o600 });
+    const io = terminal(["", "", "", "yes"]);
+    assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 0);
+    assert.match(io.text(), /USDC \[40\]: .*USDC \[90\]: /s);
+    const s = readTrading(file);
+    assert.deepEqual([s.wallet.address, s.maxOrderUsd, s.maxDayUsd], [WALLET, 40, 90]);
+  });
+
+  test("Ctrl-D at a question stops without saving", async () => {
+    const file = join(folder(), "trading.json");
+    const input = new PassThrough();
+    let text = "";
+    const output = new Writable({
+      write(chunk, _enc, done) {
+        text += chunk;
+        if (/: $/.test(String(chunk))) input.end();
+        done();
+      },
+    });
+    assert.equal(await trading("on", { input, output, interactive: true, file, hl: fakeHl() }), 1);
+    assert.match(text, /Stopped\. Nothing was saved\./);
+    assert.equal(existsSync(file), false);
   });
 
   test("anything but yes saves nothing, and no terminal turns nothing on", async () => {
@@ -617,10 +787,14 @@ describe("trading on, status and off", () => {
 
   test("off deletes the key and says where to remove the API wallet", async () => {
     const file = setUp();
+    await new Spend(file).reserve(5, 100, Date.now());
     const io = terminal([]);
     assert.equal(await trading("off", { ...io, interactive: false, file, hl: fakeHl() }), 0);
     assert.equal(existsSync(file), false);
     assert.match(io.text(), new RegExp(`remove ${WALLET}`));
+    assert.match(io.text(), /trading\.json, which held/);
+    // Today's count stays for when trading is turned on again.
+    assert.equal(new Spend(file).today(Date.now()), 5);
     const twice = terminal([]);
     await trading("off", { ...twice, interactive: false, file, hl: fakeHl() });
     assert.match(twice.text(), /already off/);

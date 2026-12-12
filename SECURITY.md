@@ -83,17 +83,26 @@ of these checks.
 
 Trading is off until the person turns it on with `npx @hyperodds/mcp trading on` in a terminal,
 which requires a typed `yes`. The bridge then keeps an API wallet's key and the person's limits in
-`trading.json`, beside the forecaster key, written with mode 600 to a temporary name and moved into
-place. It reads the file again before every order and cancel, without following a link, and refuses
-to trade when the file is not a regular file, belongs to another user, can be read or written by
-its group or other users, has more than one hard link, or names an API wallet other than its key's.
-The folder gets the same checks as the forecaster key's.
+`trading.json`, in the folder where the bridge makes the forecaster key, written with mode 600 to a
+temporary name, synced and moved into place. It reads the file again before every order and cancel,
+without following a link, and refuses to trade when the file is not a regular file, belongs to
+another user, can be read or written by its group or other users, has more than one hard link, or
+names an API wallet other than its key's. The folder gets the same checks as the forecaster key's.
+On Windows, as for the forecaster key, the bridge makes none of these checks. `trading on` stops at
+a file that fails them, rather than keep a key others could have read or replace it unannounced.
 
 The key can sign only what Hyperliquid lets an API wallet sign for the account that approved it:
 orders and cancels, never withdrawals or transfers. The bridge signs only the order and cancel
 actions it builds itself from checked arguments, never an action or typed data a server sent it.
-Each order carries a 60-second deadline and is sent once. Builder fee, builder address and the
-Hyperliquid API origin are fixed in the bridge, not read from Hyperodds.
+Each order carries a 60-second deadline and is sent once, and once signed it is seen through and
+logged even if the client cancels the call. Builder fee, builder address and the Hyperliquid API
+origin are fixed in the bridge, not read from Hyperodds. The confirmation names the side as
+Hyperliquid's market data does, with line breaks and invisible formatting removed from market text,
+and the bridge refuses an order when Hyperodds names the sides differently.
+
+The limits are enforced by the bridge, in files of the person's own. An agent that can run commands
+or edit files as that person could change them, as it could any of their files; the limits guard
+against an agent that only has the MCP tools.
 
 ## Dependency advisories
 

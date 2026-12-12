@@ -396,29 +396,30 @@ the same API wallet.
 ### What happens on each order
 
 Before the bridge signs an order, it:
-
 - checks that the price is on Hyperliquid's grid, above 0 and below 1 with at most five decimals,
   and that the order meets Hyperliquid's $1 minimum, counted at the cheaper side's price. It never
   rounds a limit;
 - checks a buy against your limits: its price times its shares must fit your limit for one buy and
   what's left of your daily limit (UTC);
 - asks Hyperliquid which account approved the API wallet, and whether the approval has expired;
-- reads the market's title and sides from Hyperodds and the book from Hyperliquid, and stops a
-  post-only order that would trade at once;
+- reads the market's title from Hyperodds and its side names and book from Hyperliquid, and stops
+  if the two name the sides differently or a post-only order would trade at once;
 - with confirmation on, shows you the order, the most it can cost, the book and Hyperodds' fair
   line, and waits for your yes. If your MCP client can't show a confirmation, the order is refused.
   With confirmation off, approving the tool call in your client is the only confirmation.
 
 Each order carries a client order id and a 60-second deadline. If Hyperliquid's answer is lost on
 the way, the bridge never sends the order again. It looks the order up by its client order id and
-tells you where it stands, or until when it can still arrive.
+tells you where it stands, or until when it can still arrive. Once an order is signed, the bridge
+sees it through even if your client cancels the call, and writes the result to its log.
 
 ### Limits and fees
 
 Your limits apply to buys made through the bridge on this computer. A buy counts at its full cost
 from the moment it's signed, whether it fills or not; one that Hyperliquid refuses doesn't count.
 Bridges running side by side on one computer share the count. Sells aren't limited, so you can
-always get out of a position.
+always get out of a position. The limits hold an agent to what you set, but an agent that can also
+run commands or edit files on your computer could change them, as it could any of your files.
 
 Hyperliquid's own fees apply. Sells carry Hyperodds' builder fee of 0.1% only if your account has
 approved it, for example by trading in the [Hyperodds console](https://usehyperodds.com/console).
@@ -431,19 +432,22 @@ npx @hyperodds/mcp trading off
 ```
 
 This deletes the API wallet's key from this computer, and the next order is refused. The bridge
-reads your trading settings again for every order, so there's nothing to restart. To remove the API
-wallet from your account as well, remove it at
-[app.hyperliquid.xyz/API](https://app.hyperliquid.xyz/API).
+reads your trading settings again for every order, so there's nothing to restart. Today's count of
+buys stays, so turning trading off and on again doesn't reset it. To remove the API wallet from
+your account as well, remove it at [app.hyperliquid.xyz/API](https://app.hyperliquid.xyz/API).
 
 ### Your trading key
 
-The API wallet's key and your limits are kept in `trading.json`, in the same folder as the
-forecaster key: `~/.config/hyperodds/trading.json` on macOS and Linux
+The API wallet's key and your limits are kept in `trading.json`, in the folder where the bridge
+makes the forecaster key: `~/.config/hyperodds/trading.json` on macOS and Linux
 (`$XDG_CONFIG_HOME/hyperodds/trading.json` when that is set), and
-`%APPDATA%\hyperodds\trading.json` on Windows. The bridge makes it readable by you alone and
-won't trade with it if another user could read or change it. Anyone who gets the file can trade
-for your account until you remove the API wallet on Hyperliquid or its approval expires, so keep it
-out of shared folders and backups that others can read.
+`%APPDATA%\hyperodds\trading.json` on Windows. It stays there when `HYPERODDS_FORECAST_KEY` or
+`HYPERODDS_FORECAST_KEY_FILE` gives the forecaster key from elsewhere. On macOS and Linux the bridge
+makes the file readable by you alone and won't trade with it if another user could read or change
+it. On Windows it makes none of these checks, and the file relies on the permissions of your user
+folder. Anyone who gets the file can trade for your account until you remove the API wallet on
+Hyperliquid or its approval expires, so keep it out of shared folders and backups that others can
+read.
 
 ## Limits
 
