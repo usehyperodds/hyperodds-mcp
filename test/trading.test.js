@@ -227,6 +227,24 @@ describe("trading settings", () => {
     assert.throws(() => readTrading(file), /Other users of this computer could read or change/);
   });
 
+  test("settings the bridge can't use are refused without telling the agent how to change them", {
+    skip: process.platform === "win32",
+  }, async () => {
+    const file = setUp();
+    chmodSync(file, 0o644);
+    const hl = fakeHl();
+    const { call, logs } = trader(file, hl);
+    const answer = await call("hl_order", BUY);
+    assert.match(
+      answer.text,
+      /^Nothing was sent: the trading settings on this computer can't be used as they are.*Only the person can fix them/,
+    );
+    assert.doesNotMatch(answer.text, /chmod|trading on|trading off/);
+    // The terminal fix goes to the log, where the person sees it.
+    assert.match(logs.join("\n"), /chmod 600/);
+    assert.equal(hl.calls.exchange.length, 0);
+  });
+
   test("a limit under Hyperliquid's $1 minimum order isn't one the bridge uses", () => {
     const file = setUp();
     const data = JSON.parse(readFileSync(file, "utf8"));
@@ -391,6 +409,12 @@ describe("hl_order", () => {
       BUY,
     );
     assert.equal(placed.data.status, "resting");
+    // A buy over the limit says so, whatever the app can show.
+    const over = await trader(setUp(), fakeHl(), { canConfirm: false }).call("hl_order", {
+      ...BUY,
+      shares: 100,
+    });
+    assert.match(over.text, /above the person's limit/);
   });
 
   test("trading turned off while the person decides stops the order", async () => {
@@ -502,8 +526,16 @@ describe("hl_order", () => {
       /cheaper side's price, 0.1 here: 5 shares count as \$0.50\..*With 5 shares, the price has to be from 0.2 to 0.8\./,
     );
     assert.match(
+      (await call("hl_order", { ...BUY, shares: 2, price: 0.9 })).text,
+      /2 shares count as \$0.20\..*the price has to be 0.5\./,
+    );
+    assert.match(
+      (await call("hl_order", { ...BUY, price: "0.42" })).text,
+      /price must be a number, such as 0.42, not text/,
+    );
+    assert.match(
       (await call("hl_order", { ...BUY, shares: 1, price: 0.5 })).text,
-      /One share can never meet it/,
+      /1 share counts as \$0.50\..*One share can never meet it/,
     );
     assert.match((await call("hl_order", { ...BUY, shares: 1.5 })).text, /whole number from 1 to/);
     assert.match((await call("hl_order", { ...BUY, leverage: 2 })).text, /takes no "leverage"/);
@@ -819,7 +851,7 @@ describe("trading on, status and off", () => {
       2,
     );
     assert.equal(quiet.text(), "");
-    assert.match(errors.text(), /in a terminal/);
+    assert.match(errors.text(), /^hyperodds-mcp: .*needs a terminal for both its input and its output/);
     assert.equal(existsSync(file), false);
   });
 
@@ -831,12 +863,33 @@ describe("trading on, status and off", () => {
     assert.equal(readTrading(file).maxOrderUsd, 2);
   });
 
-  test("on over settings with no usable key says it makes a new API wallet", async () => {
+  test("on keeps the API wallet of settings broken by a slip in editing", async () => {
     const file = setUp();
-    writeFileSync(file, "{", { mode: 0o600 });
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\n}\n$/, ",\n}\n"), { mode: 0o600 });
+    assert.throws(() => readTrading(file), /not valid JSON/);
+    const io = terminal(["", "", "", "yes"]);
+    assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 0);
+    assert.doesNotMatch(io.text(), /new API wallet/);
+    assert.equal(readTrading(file).wallet.address, WALLET);
+  });
+
+  test("on won't overwrite settings from a newer version", async () => {
+    const file = setUp();
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...data, version: 2 }), { mode: 0o600 });
+    const io = terminal(["", "", "", "yes"]);
+    assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 1);
+    assert.match(io.text(), /written by a newer version of Hyperodds MCP/);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 2);
+  });
+
+  test("on over settings with no usable key names the old wallet and makes a new one", async () => {
+    const file = setUp();
+    writeFileSync(file, `{"apiWallet": "${WALLET}", "privateKey": "gone"`, { mode: 0o600 });
     const io = terminal(["", "", "", "yes"]);
     assert.equal(await trading("on", { ...io, interactive: true, file, hl: fakeHl() }), 0);
     assert.match(io.text(), /holds no API wallet key the bridge can use, so this sets up a new API wallet/);
+    assert.match(io.text(), new RegExp(`If you approved the old one, ${WALLET}, on Hyperliquid, remove it`));
     assert.notEqual(readTrading(file).wallet.address, WALLET);
   });
 
@@ -866,6 +919,20 @@ describe("trading on, status and off", () => {
     const twice = terminal([]);
     await trading("off", { ...twice, interactive: false, file, hl: fakeHl() });
     assert.match(twice.text(), /already off/);
+  });
+
+  test("status says orders are refused while the API wallet isn't approved", async () => {
+    const io = terminal([]);
+    await trading("status", {
+      ...io,
+      interactive: false,
+      file: setUp(),
+      hl: fakeHl({ role: { role: "missing" } }),
+    });
+    assert.match(
+      io.text(),
+      /^Trading is set up on this computer, but its orders are refused until you approve its API wallet/,
+    );
   });
 
   test("status names the account, the approval and the limits", async () => {

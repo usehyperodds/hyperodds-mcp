@@ -90,7 +90,8 @@ function prompter(io: SetupIo) {
 
 export async function trading(command: string | undefined, io: SetupIo): Promise<number> {
   const say = (text = "") => io.output.write(`${text}\n`);
-  const fail = (text: string) => (io.errors ?? io.output).write(`${withoutHome(text, homedir())}\n`);
+  const fail = (text: string) =>
+    (io.errors ?? io.output).write(`hyperodds-mcp: ${withoutHome(text, homedir())}\n`);
   const shown = withoutHome(io.file, homedir());
   if (command === "status") return status(io, say, fail, shown);
   if (command === "off") return off(io, say, shown);
@@ -100,7 +101,9 @@ export async function trading(command: string | undefined, io: SetupIo): Promise
   }
   if (command !== "on") throw new UsageError(`Unknown command trading ${command}.`);
   if (!io.interactive) {
-    fail(`Run \`${TRADING_ON}\` in a terminal: it asks you to read the risks and type yes.`);
+    fail(
+      `\`${TRADING_ON}\` asks you to read the risks and type yes, so it needs a terminal for both its input and its output. Run it without redirecting either.`,
+    );
     return 2;
   }
   // Problems with the folder or a key others could read stop here, before any question, and a key
@@ -114,9 +117,15 @@ export async function trading(command: string | undefined, io: SetupIo): Promise
     fail((error as Error).message);
     return 1;
   }
+  if (earlier?.newer) {
+    fail(
+      `${shown} was written by a newer version of Hyperodds MCP, so this one won't overwrite it. Run the newer version: npx @hyperodds/mcp@latest trading on`,
+    );
+    return 1;
+  }
   if (earlier && !earlier.key)
     say(
-      `${shown} holds no API wallet key the bridge can use, so this sets up a new API wallet. If you approved the old one on Hyperliquid, remove it at ${API_WALLET_PAGE}.\n`,
+      `${shown} holds no API wallet key the bridge can use, so this sets up a new API wallet. ${earlier.wallet ? `If you approved the old one, ${earlier.wallet}, on Hyperliquid, remove it at ${API_WALLET_PAGE}.` : `If you approved an earlier one on Hyperliquid, remove it at ${API_WALLET_PAGE}.`}\n`,
     );
   const { ask, close } = prompter(io);
   try {
@@ -144,7 +153,7 @@ export async function trading(command: string | undefined, io: SetupIo): Promise
     const confirmEach = await askYesNo(
       ask,
       say,
-      "Confirm every order in your AI app before it's sent? Apps that can't ask won't be able to place orders.",
+      "Confirm every order in your AI app before it's sent? Apps that can't show a confirmation won't be able to place orders, and you can change this later.",
       earlier?.confirmEach ?? true,
     );
     if (confirmEach === null) return cancelled(say);
@@ -298,18 +307,28 @@ async function status(
   } catch (error) {
     spent = `unknown (${withoutHome((error as Error).message, homedir())})`;
   }
-  say("Trading is on for this computer.");
+  let account: string | null = null;
+  let unreachable: string | null = null;
+  try {
+    account = await approvedBy(io.hl, wallet);
+  } catch (error) {
+    unreachable = (error as Error).message;
+  }
+  say(
+    account
+      ? "Trading is on for this computer."
+      : unreachable
+        ? "Trading is set up on this computer, but Hyperliquid couldn't be reached to check its API wallet."
+        : "Trading is set up on this computer, but its orders are refused until you approve its API wallet on Hyperliquid.",
+  );
   say(`  Settings:     ${shown}`);
   say(`  API wallet:   ${wallet}`);
   say(`  Limits:       ${usd(s.maxOrderUsd)} a buy, ${usd(s.maxDayUsd)} a day (UTC); ${spent} of buys today`);
   say(
     `  Confirmation: ${s.confirmEach ? "every order, in your AI app" : "none; approving the tool call is the only confirmation"}`,
   );
-  let account: string | null;
-  try {
-    account = await approvedBy(io.hl, wallet);
-  } catch (error) {
-    say(`  Account:      couldn't check. ${(error as Error).message}`);
+  if (unreachable) {
+    say(`  Account:      couldn't check. ${unreachable}`);
     return 1;
   }
   if (!account) {

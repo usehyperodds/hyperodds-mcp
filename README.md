@@ -159,8 +159,8 @@ your typed `yes`, within the limits in its config.
 | `hl_order`                  | `outcome`, `side` (0 or 1), `action` (`buy`, `sell`), `shares`, `price` (0.00001 to 0.99999), `timeInForce` (`Gtc`, `Ioc`, `Alo`)                                                           | One limit order for your account, signed on your machine and sent to Hyperliquid: resting with its order id, filled with the shares and average price, or refused in plain words. Listed once trading is on          |
 | `hl_cancel`                 | `outcome`, `side`, `oid` (optional: every open order on that side if left out)                                                                                                              | The orders cancelled and any Hyperliquid refused, with its reason. Listed once trading is on                                                                                                                         |
 
-Your client receives the current tool list and each tool's input and output schema through MCP
-`tools/list`; new hosted tools do not require a bridge update. The
+Your client receives the current tool list and each tool's input schema through MCP `tools/list`,
+with an output schema for every hosted tool; new hosted tools do not require a bridge update. The
 [MCP guide](https://usehyperodds.com/docs/mcp) explains the numbers.
 
 For equity research, start with `odds_lighter_snapshot` and inspect its data age, then read
@@ -381,6 +381,11 @@ Run this in a terminal:
 ```sh
 npx @hyperodds/mcp trading on
 ```
+
+This needs Node.js 22 or later, even if you use the Claude Desktop extension. If you set
+`XDG_CONFIG_HOME` in your shell, run it with the same setting your MCP client uses, so that both
+find the same `trading.json`. The trading tools come with version 0.4.0 of the bridge, so if your
+client entry pins an older version, update it.
 
 It shows the risks, asks for your limits and whether you want to confirm every order, and turns
 trading on only after you type `yes`. Then it gives you the address of a new API wallet. To approve

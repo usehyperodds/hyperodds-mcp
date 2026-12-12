@@ -48,6 +48,10 @@ export interface TradingSettings {
 /** What `trading on` keeps from the settings already there, usable or not. */
 export interface EarlierSettings {
   key: Uint8Array | null;
+  /** The API wallet the file names, lowercase, even when its key is gone. */
+  wallet: string | null;
+  /** Written by a newer version of the bridge, which `trading on` must not overwrite. */
+  newer: boolean;
   maxOrderUsd: number | null;
   maxDayUsd: number | null;
   confirmEach: boolean | null;
@@ -89,11 +93,21 @@ export function readEarlier(file: string): EarlierSettings | null {
   try {
     data = JSON.parse(text);
   } catch {
-    data = null;
+    // A slip in hand editing, such as a trailing comma, shouldn't cost the person their API wallet:
+    // its key and address are still found by name.
+    const field = (name: string, value: string) =>
+      new RegExp(`"${name}"\\s*:\\s*"(${value})"`).exec(text)?.[1];
+    data = {
+      privateKey: field("privateKey", "(?:0x)?[0-9a-fA-F]{64}"),
+      apiWallet: field("apiWallet", "0x[0-9a-fA-F]{40}"),
+    };
   }
   const d = isPlain(data) ? data : {};
+  const named = typeof d.apiWallet === "string" ? d.apiWallet.toLowerCase() : "";
   return {
     key: keyOf(d),
+    wallet: /^0x[0-9a-f]{40}$/.test(named) ? named : null,
+    newer: typeof d.version === "number" && d.version > 1,
     maxOrderUsd: isLimit(d.maxOrderUsd) ? d.maxOrderUsd : null,
     maxDayUsd: isLimit(d.maxDayUsd) ? d.maxDayUsd : null,
     confirmEach: typeof d.confirmEach === "boolean" ? d.confirmEach : null,
